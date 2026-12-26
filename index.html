@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer"><title>Record Wall × Spotify</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="./style.css"><link rel="manifest" href="./app.webmanifest"><link rel="apple-touch-icon" href="./192.png"><meta name="theme-color" content="#f5f4f1">
+</head>
+<body>
+<main id="scene" hidden>
+<div class="room" aria-hidden="true"><div class="light"></div><div class="cabinet"></div><div class="speaker"></div><div class="speaker second"></div><div class="books"></div><div class="lamp"></div><div class="ledge"></div></div>
+<img class="photo" alt="" src="https://images.higgs.ai/?default=1&amp;output=webp&amp;url=https%3A%2F%2Fd8j0ntlcm91z4.cloudfront.net%2Fuser_38xzZboKViGWJOttwIXH07lWA1P%2Fhf_20261130_090202_4d0fafbd-23da-4c57-9c79-70ab572912b6.png&amp;w=2400&amp;q=88" onerror="this.hidden=true">
+<section id="wall" aria-label="Record Wall">
+<header>
+ <div class="identity"><img id="avatar" alt=""><div><div id="name">Guest</div><button id="login">⇥　Login with Spotify</button></div></div>
+ <div class="tools"><button id="install" aria-label="安裝 App">↓ Install</button>
+ <div class="weather"><svg viewBox="0 0 36 32"><path d="M10 15a7 7 0 1 1 12-5M15 0v3M4 5l3 3M26 5l-3 3M0 15h4M10 28a6 6 0 1 1 4-10 9 9 0 0 1 17 2 4 4 0 0 1-1 8Z"/></svg><div>18°C<small>Little bit cloudy</small></div></div>
+ <div class="clock"><time></time><small id="date"></small></div>
+ <button id="bell" aria-label="顯示播放狀態"><svg viewBox="0 0 24 24"><path d="M4 17h16l-2-4V9a6 6 0 1 0-12 0v4ZM10 20q2 3 4 0"/></svg></button>
+ </div>
+</header>
+<nav><button id="back">Wall</button><button id="open">Shelf</button><a href="?view=top" data-view="/top">Top 20</a><a href="?view=saves" data-view="/saves">Rediscover</a></nav>
+<a class="brand" href="https://open.spotify.com/" target="_blank" rel="noopener" hidden><img src="https://storage.googleapis.com/pr-newsroom-wp/1/2018/11/Spotify_Logo_RGB_Black.png" alt="Spotify" onerror="this.hidden=true;this.parentElement.textContent=String.fromCharCode(83,112,111,116,105,102,121)"></a><select id="lists" aria-label="選擇 Spotify 歌單" hidden></select>
+<div id="rail" aria-label="專輯封面"><div id="covers"></div><div id="caption"></div></div>
+<div id="deck" inert>
+ <button id="disc" aria-label="播放或暫停"><span></span></button>
+ <button id="sleeve" aria-label="收回唱片"><img alt=""></button>
+ <div class="arm"><i></i></div>
+</div>
+<div id="info" inert><div id="artist"></div><h1></h1><a id="grade" target="_blank" rel="noopener"></a></div>
+<div id="player" inert>
+ <div class="now"><img alt=""><div><b></b><small></small></div><div class="eq"><i></i><i></i><i></i><i></i></div></div>
+ <div class="actions"><button id="prev" aria-label="上一首"><svg viewBox="0 0 20 20"><path d="M3 3h2v14H3zm14 0L6 10l11 7z"/></svg></button>
+ <button id="play" aria-label="播放"><svg viewBox="0 0 20 20"><path class="start" d="M5 2l13 8-13 8Z"/><path class="pause" d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button>
+ <button id="next" aria-label="下一首"><svg viewBox="0 0 20 20"><path d="M17 3h-2v14h2zM3 3l11 7-11 7z"/></svg></button>
+ <button id="queue">+ Queue</button></div>
+</div>
+<button id="tinyQueue" inert>+ Queue</button>
+<div id="hint">Pull a record from the shelf</div>
+<div id="rack"></div>
+<div id="collection" hidden></div><div id="status" role="status" aria-live="polite" hidden></div>
+</section>
+</main>
+<script type="module" src="./app.js"></script>
+</body></html>
+
+
+
