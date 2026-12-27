@@ -1,6 +1,6 @@
 const base=new URL('./',self.location.href).href
-const key='record-wall-f50f14ad5308:'+base
-const shell=['','index.html','style.css?v=f50f14ad5308','app.js?v=f50f14ad5308','discover.js','dates.js','192.png','512.png','app.webmanifest'].map(p=>base+p)
+const key='record-wall-c68fac597b47:'+base
+const shell=['','index.html','style.css?v=c68fac597b47','app.js?v=c68fac597b47','discover.js','dates.js','192.png','512.png','app.webmanifest'].map(p=>base+p)
 self.addEventListener('install',e=>e.waitUntil(caches.open(key).then(c=>c.addAll(shell)).then(()=>self.skipWaiting())))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
  for(const id of await caches.keys())if(id.startsWith('record-wall-')&&id.endsWith(':'+base)&&id!==key)await caches.delete(id)

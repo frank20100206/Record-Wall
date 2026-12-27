@@ -97,7 +97,33 @@ export function makeRequester(request             ,refresh                      
 
 export async function dispatch(s,api,path,q,post,body){
  const send=value=>value
+ const cabinetName='Record Wall · 收藏櫃'
+ const marker='Saved from Record Wall'
+ const mine=p=>p?.owner?.id===s.profileId&&s.profileId&&p.public===false&&p.description===marker&&p.name===cabinetName
  if(post){
+   if(path==='/api/collect'){
+    if(!/^spotify:track:[a-zA-Z0-9]+$/.test(body.uri)||!s.profileId||!s.shelvesReady)throw problem(400,'請等歌單載入後再試。')
+    if(s.savingRecord)throw problem(409,'正在收藏，請稍候。')
+    s.savingRecord=true
+    try{
+     if(!s.cabinetId){
+      if(body.create!==true)throw problem(409,'請先確認建立私人收藏歌單。')
+      const created=await api('me/playlists','POST',{name:cabinetName,description:marker,public:false})
+      s.cabinetId=created.id
+     }else if(!mine(await api('playlists/'+s.cabinetId))){
+      throw problem(409,'收藏櫃權限或名稱已變更，請重新載入。')
+     }
+     const path='playlists/'+s.cabinetId+'/items'
+     for(let offset=0;;){
+      const page=await api(path+'?limit=50&offset='+offset)
+      if(page.items.some(e=>(e?.item??e?.track)?.uri===body.uri))return {id:s.cabinetId,exists:true}
+      if(!page.next||!page.items.length)break
+      offset+=page.items.length
+     }
+     await api(path,'POST',{uris:[body.uri],position:0})
+     return {id:s.cabinetId}
+    }finally{s.savingRecord=false}
+   }
    if(path==='/api/create')return send(await createSnapshot(s,api,body))
    if(path==='/api/player'){
     const {action,uris=[],device='',value}=body
@@ -129,7 +155,7 @@ export async function dispatch(s,api,path,q,post,body){
    }
    if(path==='/api/profile'){
     const {id,images,display_name}=await api('me')
-    return send({id,images,display_name})
+    s.profileId=id;return send({id,images,display_name})
    }
    if(path==='/api/player'){
     const state=await api('me/player')
@@ -140,8 +166,12 @@ export async function dispatch(s,api,path,q,post,body){
     const lists=[]
     for(let offset=0;;offset+=50){
      const page=await api('me/playlists?limit=50&offset='+offset)
-     for(const p of page.items)if(p?.id)lists.push({id:p.id,name:p.name,owner:{id:p.owner?.id},items:{total:p.items?.total??p.tracks?.total}})
-     if(!page.next||!page.items.length)return send(lists)
+     for(const p of page.items)if(p?.id)lists.push({cabinet:!!mine(p),id:p.id,name:p.name,owner:{id:p.owner?.id},items:{total:p.items?.total??p.tracks?.total}})
+     if(!page.next||!page.items.length){
+      s.cabinetId=lists.find(p=>p.cabinet)?.id
+      s.shelvesReady=true
+      return send(lists)
+     }
     }
    }
    if(path==='/api/playlist-items'){
@@ -515,13 +545,20 @@ rail.onpointermove=e=>{
 }
 rail.onpointerup=rail.onpointercancel=()=>{drag=null;setTimeout(()=>dragged=false,0)}
 window.onwheel=e=>{
- if(open||library||e.target===lists||roomModal())return
+ if(open||library||e.target===lists||roomModal()||document.querySelector('dialog[open]')||document.body.classList.contains('ambient'))return
  if(Date.now()-last>180)wheel=0
  last=Date.now();wheel+=(Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY)*(e.deltaMode?30:1)
  if(Math.abs(wheel)>=65){select(focusIndex+Math.sign(wheel));wheel=0}
 }
 window.onkeydown=e=>{
- if(requests.open)return
+ if(document.querySelector('dialog[open]'))return
+ if(document.body.classList.contains('ambient')&&e.key!=='Escape'){
+  if(e.target instanceof HTMLButtonElement&&e.code==='Space')return
+  if(['Space','ArrowLeft','ArrowRight'].includes(e.code)){
+   e.preventDefault();if(!e.repeat)transport(e.code==='Space'?'toggle':e.code==='ArrowLeft'?'previous':'next')
+  }
+  return
+ }
  if(e.key==='Escape'){
   if(roomModal()){dismiss();return}
   if(document.body.classList.contains('ambient')){desktopMode(false);return}
@@ -555,7 +592,7 @@ async function control(action       ){
  const song=records[focusIndex],v=version
  if(!open&&action==='toggle')pull(focusIndex)
  if(records===demos){if(api.active()){message('尚未載入 Spotify 歌單，目前是無聲 Demo。');return}
-  if(action==='queue'){queue.push(focusIndex);message('Demo · 已加入待播清單');return}
+  if(action==='queue'){queue.push(focusIndex);sync();message('Demo · 已加入待播清單');return}
   const positionBefore=elapsed()
   if(action==='toggle')playing=demoIndex!==focusIndex||!playing
   else{select(action==='next'&&queue.length?queue.shift() :focusIndex+(action==='next'?1:-1));playing=true}
@@ -592,7 +629,7 @@ async function loadList(){
   const songs=await api.songs(lists.value)
   if(songs.length){cachedSongs=songs;cachedList=lists.value;if(!library)replace(songs);latest='已載入 '+lists.selectedOptions[0].text;$('#status').hidden=true}
   else {lists.value=cachedList;message('此歌單沒有可播放的曲目，請換一份歌單。唱片架保持原樣')}
- }catch(e){lists.value=cachedList;fail(e)}finally{changing=false;lists.disabled=false}
+ }catch(e){lists.value=cachedList;fail(e)}finally{changing=false;lists.disabled=false;window.dispatchEvent(new Event('shelfready'))}
 }
 lists.onchange=loadList
 $('#login').onclick=async()=>{
@@ -609,8 +646,9 @@ async function init(){
   $('#name').textContent=me.display_name||'Spotify'
   ;($('#avatar')                    ).src=me.images?.[0]?.url||avatar
   const choices=await api.playlists()
+  window.dispatchEvent(new CustomEvent('shelves',{detail:choices}))
   lists.replaceChildren(...choices.map(p=>new Option(p.name,p.id)))
-  if(!choices.length)return message('沒有可讀歌單，目前顯示 Demo')
+  if(!choices.length){await poll();return message('沒有可讀歌單，目前顯示 Demo')}
   lists.hidden=true
   lists.value=(choices.find(p=>p.owner?.id===me.id&&p.items?.total!==0)||choices[0]).id
   if(!library)await loadList();if(shelf&&!library)pull(focusIndex);await poll()
@@ -644,7 +682,7 @@ let sessionChecked=false, cachedSongs            =null, cachedList='',savedIndex
 let pane=new AbortController(), miniWindow            =null
 let device='',target='',sdk    =null,connecting=false,attempt=0,embedded=false
 let duration=0,position=0,at=performance.now(),volume=45,currentSong               
-let change=0,blind=false,blindTimeout       ,light='auto',seeking=false
+let change=0,blind=false,blindTimeout       ,seeking=false
 const shell=$('#scene')
 wall.insertAdjacentHTML('beforeend',`
 <section id="furniture" aria-label="客廳控制">
@@ -830,6 +868,7 @@ async function sendCommand(action       ,uris         =[],value        ){
   playing=action==='play'
  }
  sync()
+ if(action==='queue')window.dispatchEvent(new CustomEvent('queued',{detail:uris[0]}))
  if(!['volume','queue'].includes(action))setTimeout(()=>poll(action==='previous'||action==='next'),950)
 }
 function updateConsole(){
@@ -911,7 +950,7 @@ function showPanel(mode       ){
  $('#handle').setAttribute('aria-expanded',String(mode==='drawer'))
  tray.hidden=false;wall.classList.toggle('drawerOpen',mode==='drawer');outputLabel()
  if(mode==='drawer'){
-  const crate=$('#crate');crate.replaceChildren()
+  const crate=$('#crate');crate.replaceChildren();decorateShelves()
   const options=Array.from(lists.options)
   if(!options.length&&!api.active()){
    const preview=document.createElement('button')
@@ -963,23 +1002,7 @@ $('#tuner').onclick=async()=>{
  select(index);view(true);updateConsole()
 }
 blank.onclick=()=>{if((api.active()?records[focusIndex].uri===uri:demoIndex===focusIndex)&&playing)revealBlind();else control('toggle')}
-function applyLight(){
- const hour=new Date().getHours()
- const night=light==='on'||light==='auto'&&(hour>=18||hour<6)
- shell.classList.toggle('night',night)
- shell.classList.toggle('dusk',light==='auto'&&(hour===17||hour===6))
- $('#deskLight em').textContent=light==='auto'?'AUTO':night?'ON':'OFF'
- $('#deskLight').setAttribute('aria-pressed',String(night))
-}
-function lamp(){
- light=light==='auto'?(shell.classList.contains('night')?'off':'on'):light===(new Date().getHours()>=18||new Date().getHours()<6?'off':'on')?(light==='on'?'off':'on'):'auto'
- try{localStorage.setItem('roomLight',light)}catch{}
- applyLight();message(light==='auto'?'室內光線 · 跟隨本機時間':light==='on'?'室內光線 · 暖光':'室內光線 · 日光')
-}
-try{light=localStorage.getItem('roomLight')||'auto'}catch{}
 $('#turntableHit').onclick=()=>showPanel('output')
-$('#deskLight').onclick=lamp
-applyLight();setInterval(applyLight,60000)
 let miniBox                 =null
 function refreshMini(label       ){
  if(!miniBox)return
@@ -1024,7 +1047,9 @@ function desktopMode(on        ){
  dismiss()
  document.body.classList.toggle('ambient',on)
  $('#leave').hidden=!on
+ window.dispatchEvent(new CustomEvent('listeningmode',{detail:on}))
  if(on){
+  $('#status').hidden=true
   document.documentElement.requestFullscreen?.().catch(()=>message('已啟用桌面模式，按 Esc 返回。'))
   if(library)goRoom('/')
  }else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
@@ -1032,7 +1057,7 @@ function desktopMode(on        ){
 $('#full').onclick=()=>desktopMode(!document.body.classList.contains('ambient'))
 $('#leave').onclick=()=>desktopMode(false)
 document.addEventListener('fullscreenchange',()=>{
- if(!document.fullscreenElement)desktopMode(false)
+ if(!document.fullscreenElement&&document.body.classList.contains('ambient'))desktopMode(false)
 })
 async function goRoom(path       ,push=true,load=true){
  if(!['/','/top','/saves'].includes(path))return
@@ -1096,7 +1121,7 @@ document.body.insertAdjacentHTML('beforeend',`
  <div class="requestBar"><button id="nowTab">正在播放</button><button id="songsTab">歌單</button><button id="findTab">搜尋</button><button id="nextTab">待播清單</button><button id="endRequests" aria-label="關閉">×</button></div>
  <select id="pickList" aria-label="選擇歌單" hidden></select>
  <section hidden id="liveRecord">
-  <div id="liveStatus"></div>
+  <div id="liveStatus"></div><div id="liveSave"></div>
   <div class="liveDeck"><button id="liveDisc"><i></i></button><img id="liveArt" alt="" hidden></div>
   <h2 id="liveTitle" aria-live="polite"></h2><div id="liveArtist"></div><div id="liveAlbum"></div>
   <a id="liveLink" target="_blank" rel="noopener">Spotify ↗</a>
@@ -1193,9 +1218,10 @@ function renderLive(){
  if(song?.image&&cover.getAttribute('src')!==song.image)cover.src=song.image
  link.hidden=!song?.url
  if(song?.url)link.href=song.url
+ $('#liveSave').replaceChildren(...(song?.track?[heartButton(song)]:[]))
  $('#vinylToggle').textContent=active?'Ⅱ':'▶'
  for(const button of panel.querySelectorAll                   ('button')){
-  button.disabled=!song
+  button.disabled=!song&&button.id!=='sit'
   if(button.id==='liveDisc'||button.id==='vinylToggle')button.setAttribute('aria-label',active?'暫停':'播放')
  }
  vinylTime()
@@ -1268,7 +1294,7 @@ function resultRow(song     ,adding        ,now=false){
      if(play){
       if(library)await goRoom('/')
       clearBlind();select(i);demoIndex=i;playing=true;stamp(0,210000);sync()
-     }else queue.push(i)
+     }else {queue.push(i);sync()}
     }
     if(id!==requestID)return
     if(play&&requests.dataset.panel==='songsTab')showLive(false)
@@ -1280,6 +1306,7 @@ function resultRow(song     ,adding        ,now=false){
   row.append(b)
  }
  if(!now)action('立即播放','▶',true)
+ if(adding)row.append(heartButton(song))
  if(adding)action('加入待播','＋',false)
  matches.append(row)
 }
@@ -1306,6 +1333,7 @@ async function showRequests(search        ,submit=false){
    const data=live?await call('queue'):{current:demos[demoIndex],items:queue.map(i=>demos[i])}
    if(id!==requestID)return
    note.textContent=live?'Spotify · 播放佇列':'Demo · 無聲預覽'
+   window.dispatchEvent(new CustomEvent('queueview',{detail:data.items}))
    if(data.current){
     matches.insertAdjacentHTML('beforeend','<h3>目前曲目</h3>')
     resultRow(data.current,false,true)
@@ -1330,7 +1358,7 @@ document.addEventListener('keydown',e=>{
   e.preventDefault();if(!e.repeat&&!($('#vinylToggle')                     ).disabled)liveAction('toggle')
   return
  }
- if(requests.open||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||(e.target           )?.closest('input,textarea,select,[contenteditable]'))return
+ if(document.querySelector('dialog[open]')||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||(e.target           )?.closest('input,textarea,select,[contenteditable]'))return
  if(e.key.toLowerCase()==='n'){e.preventDefault();showLive();return}
  if(e.key.toLowerCase()==='l'){e.preventDefault();browsePlaylist();return}
  if(e.key==='/'||e.key.toLowerCase()==='q'){
@@ -1341,3 +1369,285 @@ document.addEventListener('keydown',e=>{
 outputLabel()
 init().then(()=>{if(routePath()!=='/')goRoom(routePath(),false)})
 
+
+// Listening chair. Artwork stays still while the disc and jacket move.
+wall.insertAdjacentHTML('beforeend',`
+<section id="concert" hidden>
+ <div class="pressing"><button id="bigVinyl" aria-label="播放或暫停"><i></i></button><div class="jacket"></div><img alt=""><div class="needle"><i></i></div></div>
+ <div class="liner"><small></small><strong></strong><span></span><a target="_blank" rel="noopener">Open in Spotify ↗</a>
+ <div class="line"><i></i></div><div id="concertKeys"><button aria-label="上一首">◀◀</button><button aria-label="播放或暫停">▶</button><button aria-label="下一首">▶▶</button><button aria-label="切換窗景">☼</button></div></div>
+</section>
+<div id="layers"><button aria-label="上一層">‹</button><button title="開啟歌單抽屜">RECORDS</button><button aria-label="下一層">›</button><button title="打開收藏櫃">♡ 收藏櫃</button></div>`)
+const concert=$('#concert'),keys=$('#concertKeys'),layers=$('#layers')
+let pressKey='',swapping=0,idleTimer=0
+function wakeRoom(){
+ if(concert.hidden)return
+ document.body.classList.remove('still')
+ clearTimeout(idleTimer)
+ idleTimer=window.setTimeout(()=>{if(!concert.hidden&&!document.querySelector('dialog[open]')&&tray.hidden)document.body.classList.add('still')},3500)
+}
+for(const name of ['pointermove','pointerdown','keydown','focusin'])window.addEventListener(name,wakeRoom,true)
+function listening(){
+ if(concert.hidden)return
+ const song=api.active()?(currentSong?.track?currentSong:records.find(r=>uri&&r.uri===uri)):demos[demoIndex]
+ const shown=song||records[focusIndex]
+ if(!shown)return
+ const key=(shown.uri||shown.title)+'|'+(shown.image||'').slice(0,130)
+ concert.classList.toggle('running',playing&&!!song)
+ keys.children[1].textContent=playing?'Ⅱ':'▶'
+ $('.liner small').textContent=(!song?'READY':playing?'NOW PLAYING':'PAUSED')+(!api.active()?'  /  SILENT DEMO':'')
+ if(pressKey===key)return
+ const swap=pressKey&&!matchMedia('(prefers-reduced-motion:reduce)').matches
+ pressKey=key
+ clearTimeout(swapping)
+ function display(){
+  const img=$('.pressing img')
+  img.hidden=!shown.image
+  if(shown.image)img.src=shown.image
+  concert.style.setProperty('--label',shown.color||spineColor(shown.uri))
+  $('.liner strong').textContent=shown.track||shown.title
+  $('.liner span').textContent=shown.artist
+  const a=$('.liner a')
+  a.hidden=!shown.url;a.href=shown.url||''
+  keys.querySelector('.heart')?.remove()
+  keys.append(heartButton(shown))
+  concert.classList.remove('exchange')
+ }
+ if(swap){concert.classList.add('exchange');swapping=window.setTimeout(display,390)}
+ else display()
+}
+window.addEventListener('roomstate',listening)
+window.addEventListener('listeningmode',(e            )=>{
+ clearTimeout(idleTimer);clearTimeout(swapping);pressKey=''
+ document.body.classList.remove('still')
+ concert.hidden=!e.detail
+ if(e.detail){clearBlind();listening();wakeRoom()}
+})
+setInterval(()=>{if(!concert.hidden)$('.line i').style.width=(duration?100*elapsed()/duration:0)+'%'},300)
+;['previous','toggle','next'].forEach((action,i)=>(keys.children[i]                     ).onclick=()=>transport(action))
+$('#bigVinyl').onclick=()=>transport('toggle')
+$('#full').dataset.tip='坐下來聽 · 沉浸播放'
+$('#full').setAttribute('aria-label','沉浸播放')
+$('#liveSave').insertAdjacentHTML('afterend','<button id="sit">⛶ 沉浸播放</button>')
+$('#sit').onclick=()=>{requests.close();desktopMode(true)}
+
+// Each shelf uses the existing playlist browser and loader.
+let cabinetId='',collecting=false
+const demoCabinet       =[]
+window.addEventListener('shelves',(e            )=>{cabinetId=e.detail.find(p=>p.cabinet)?.id||''})
+function heartButton(song     ){
+ const button=document.createElement('button')
+ button.className='heart';button.textContent='♡';button.title='放入收藏櫃'
+ button.setAttribute('aria-label','收藏 '+song.track)
+ button.onclick=()=>collect(song,button)
+ return button
+}
+async function collect(song     ,button                   ){
+ if(collecting)return
+ const notify=(text       )=>{if(requests.open)note.textContent=text;else message(text)}
+ collecting=true
+ try{
+  let exists=false
+  if(api.active()){
+   if(!song.uri)return notify('請選擇 Spotify 歌曲。')
+   if(!cabinetId&&!confirm('要建立 Spotify 私人歌單「Record Wall · 收藏櫃」，並將這首歌放進去嗎？'))return
+   const result=await call('collect',{uri:song.uri,create:!cabinetId})
+   cabinetId=result.id;exists=result.exists
+   if(!Array.from(lists.options).some(p=>p.value===cabinetId))lists.add(new Option('Record Wall · 收藏櫃',cabinetId))
+   if(cachedList===cabinetId&&!changing&&!exists){lists.value=cabinetId;await loadList()}
+  }else{
+   exists=demoCabinet.includes(song)
+   if(!exists)demoCabinet.unshift(song)
+  }
+  if(button)button.textContent='♥'
+  layers.lastElementChild .textContent='♥ 收藏櫃'
+  notify(exists?'已經在收藏櫃裡了':(api.active()?'':'Demo · ')+'已收藏 '+song.track)
+ }catch(e){notify(e.message||'收藏失敗，請再試一次。')}
+ finally{collecting=false}
+}
+function cabinet(){
+ if(api.active()&&cabinetId)return browsePlaylist(cabinetId)
+ openPanel('songsTab');picker.hidden=true
+ note.textContent=demoCabinet.length?'Demo · 收藏櫃':'收藏櫃還是空的。按歌曲旁的 ♡ 或拖曳唱片到這裡。'
+ demoCabinet.forEach(s=>resultRow(s,true))
+}
+function decorateShelves(){
+ if($('#openCabinet'))return
+ $('#drawer h2').insertAdjacentHTML('beforeend','<button id="openCabinet">♡ 收藏櫃</button>')
+ $('#openCabinet').onclick=cabinet
+}
+function layerLabel(){
+ const label=lists.selectedOptions[0]?.text||'DEMO'
+ layers.children[1].textContent=label
+ for(const i of [0,2])(layers.children[i]                     ).disabled=lists.length<2||changing
+}
+window.addEventListener('shelfready',layerLabel)
+window.addEventListener('roomstate',layerLabel)
+lists.addEventListener('change',layerLabel)
+layers.onclick=async e=>{
+ const index=Array.from(layers.children).indexOf(e.target           )
+ if(index===3)return cabinet()
+ if(index===1)return showPanel('drawer')
+ if(index<0||changing||lists.length<2)return
+ lists.selectedIndex=(lists.selectedIndex+index-1+lists.length)%lists.length
+ await loadList();layerLabel()
+}
+layerLabel()
+$('#furniture').insertAdjacentHTML('beforeend','<button id="stack" hidden aria-label="桌上的待播唱片"></button>')
+const pile=$('#stack')
+pile.onclick=()=>showRequests(false)
+function stackSongs(songs       ){
+ pile.hidden=!songs.length
+ pile.replaceChildren()
+ songs.slice(0,6).reverse().forEach((s,i)=>{
+  const paper=document.createElement('i')
+  paper.style.cssText='background-color:'+(s.color||spineColor(s.uri))+';bottom:'+i*4+'px;rotate:'+((i*13)%19-9)+'deg'
+  pile.append(paper)
+ })
+ pile.dataset.tip=songs[0]?'下一首 · '+songs[0].track:'待播'
+ $('#upNext').dataset.count=songs.length?String(songs.length):''
+}
+let queueTimer=0,lastQueueTrack='',queueEpoch=0
+function updateStack(force=false){
+ if(!api.active())return stackSongs(queue.map(i=>demos[i]))
+ if(!force&&lastQueueTrack===uri)return
+ lastQueueTrack=uri
+ const id=++queueEpoch
+ clearTimeout(queueTimer)
+ queueTimer=window.setTimeout(async()=>{
+  try{const data=await call('queue');if(id===queueEpoch)stackSongs(data.items)}
+  catch{if(id===queueEpoch)stackSongs([])}
+ },850)
+}
+window.addEventListener('queued',()=>updateStack(true))
+window.addEventListener('queueview',(e            )=>{++queueEpoch;clearTimeout(queueTimer);stackSongs(e.detail)})
+window.addEventListener('roomstate',()=>updateStack())
+
+// Vertical pulls leave horizontal carousel gestures alone.
+document.body.insertAdjacentHTML('beforeend','<div id="paperDisc" hidden></div><div id="landing" hidden><span>＋ 放到桌上待播</span><span>♡ 放入收藏櫃</span></div>')
+const paperDisc=$('#paperDisc'),landing=$('#landing')
+let lift
+window.addEventListener('pointerdown',e=>{
+ const button=(e.target           ).closest             ('#rack button,#covers button,#sleeve')
+ if(!button||!e.isPrimary||e.button!==0||library||!concert.hidden||changing||blind)return
+ const cover=button.parentElement?.id==='covers'
+ const i=cover?Number(button.id.slice(1)):button.id==='sleeve'?focusIndex:start+Array.from(rack.children).indexOf(button)
+ if(records[i])lift={x:e.clientX,y:e.clientY,id:e.pointerId,song:records[i],cover,active:false,button}
+},true)
+function destination(e             ){
+ const r=shell.getBoundingClientRect(),x=(e.clientX-r.left)*1600/r.width,y=(e.clientY-r.top)*893/r.height
+ const t=landing.getBoundingClientRect()
+ if(e.clientY>=t.top&&e.clientX>=t.left&&e.clientX<=t.right)return e.clientX<t.left+t.width/2?'queue':'save'
+ if(x>1230&&y>520&&y<800)return 'save'
+ if(x>480&&x<1150&&y>735)return 'queue'
+ return ''
+}
+window.addEventListener('pointermove',e=>{
+ if(!lift||e.pointerId!==lift.id)return
+ if(!lift.active){
+  const dx=Math.abs(e.clientX-lift.x),dy=Math.abs(e.clientY-lift.y)
+  if(Math.max(dx,dy)<9)return
+  if(lift.cover&&dx>dy){lift=undefined;return}
+  lift.active=true;drag=null
+  lift.button.setPointerCapture(e.pointerId)
+  paperDisc.style.backgroundColor=lift.song.color||spineColor(lift.song.uri)
+  paperDisc.hidden=landing.hidden=false
+ }
+ paperDisc.style.left=e.clientX+'px';paperDisc.style.top=e.clientY+'px'
+ landing.dataset.over=destination(e)
+},true)
+async function putDown(e             ){
+ if(!lift||lift.id!==e.pointerId)return
+ const {song,active}=lift;lift=undefined
+ if(!active)return
+ const slot=destination(e)
+ paperDisc.hidden=landing.hidden=true
+ const block=(ev      )=>{ev.preventDefault();ev.stopImmediatePropagation()}
+ window.addEventListener('click',block,{once:true,capture:true})
+ setTimeout(()=>window.removeEventListener('click',block,true),0)
+ if(e.type==='pointercancel')return
+ if(slot==='save')return collect(song)
+ if(slot!=='queue')return
+ try{
+  if(api.active()){
+   if(!song.uri)return message('請先選擇 Spotify 歌單')
+   await sendCommand('queue',[song.uri])
+  }else{queue.push(demos.indexOf(song));sync()}
+  message('已加入待播 · '+song.track)
+ }catch(e){fail(e)}
+}
+window.addEventListener('pointerup',putDown,true)
+window.addEventListener('pointercancel',putDown,true)
+
+// Window scenery is drawn locally. Only city coordinates go to the forecast service.
+const cities=[
+ ['台北','Asia/Taipei',25.04,121.56],['東京','Asia/Tokyo',35.68,139.69],
+ ['巴黎','Europe/Paris',48.86,2.35],['紐約','America/New_York',40.71,-74.01]
+]
+$('.photo').insertAdjacentHTML('afterend','<div id="windowView" aria-hidden="true"></div><div id="daylight"></div>')
+document.body.insertAdjacentHTML('beforeend',`<dialog id="climate">
+ <form method="dialog"><button aria-label="關閉窗景">×</button></form>
+ <div id="vista"></div><div class="forecast"><b>窗外</b><small></small>
+ <label>城市<select id="city">${cities.map((c,i)=>'<option value="'+i+'">'+c[0]+'</option>').join('')}</select></label>
+ <label>光線<select id="phase"><option value="auto">城市當地時間</option><option value="morning">清晨</option><option value="day">午後</option><option value="dusk">黃昏</option><option value="night">深夜</option></select></label>
+ <label>天氣<select id="sky"><option value="auto">即時天氣</option><option value="sun">晴朗</option><option value="cloud">陰天</option><option value="rain">下雨</option></select></label>
+ <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather by Open-Meteo ↗</a></div></dialog>`)
+const climate=$('#climate')                     ,city=$('#city')                     ,phase=$('#phase')                     ,sky=$('#sky')
+let forecast                                                      ,forecastID=0
+function skyline(index       ,dark        ){
+ const towers=[
+  '<path d="M81 430V307h4v-24h3v-22h2v22h3v24h4v123z"/>'+Array.from({length:8},(_,i)=>'<path d="M78 '+(306+i*13)+'h22l-3 10H81z"/>').join(''),
+  '<path d="M61 427Q88 381 89 271Q94 376 118 427L87 392Z"/><path d="M77 352h24v7H77zM84 314h11v4H84z"/>',
+  '<path fill-rule="evenodd" d="M48 430Q82 392 88 284H91Q98 392 132 430H115Q90 387 65 430ZM81 387H99L90 350Z"/><path d="M72 383h36v6H72zM81 338h18v5H81z"/>',
+  '<path d="M68 430V336h6v-16h7v-17h6v-37h3v37h6v17h7v16h6v94z"/>'
+ ]
+ const houses=(row       )=>Array.from({length:14},(_,i)=>{
+  const x=i*15-8,y=397+row*42-((i*37+index*23+row*53)%58)
+  return '<rect x="'+x+'" y="'+y+'" width="'+(14+i%7)+'" height="158"/>'+
+   (dark?'<path stroke="#ffdf9b" stroke-dasharray="2 7" d="M'+(x+5)+' '+(y+7)+'v46"/>':'')
+ }).join('')
+ return '<svg viewBox="0 0 185 610" preserveAspectRatio="none"><circle cx="66" cy="190" r="28" fill="#fff4d6"/><g fill="currentColor"><g opacity=".22">'+houses(0)+'</g><g opacity=".63">'+towers[index]+'</g><g opacity=".8">'+houses(1)+'</g></g></svg>'
+}
+function illuminate(){
+ const c=cities[+city.value]
+ const time=new Intl.DateTimeFormat('en-GB',{timeZone:c[1],hourCycle:'h23',hour:'2-digit',minute:'2-digit'}).format(new Date())
+ const h=Number(time.slice(0,2))
+ const part=phase.value==='auto'?(h<5||h>=20?'night':h<11?'morning':h<17?'day':'dusk'):phase.value
+ const code=forecast?.weather_code
+ const condition=sky.value!=='auto'?sky.value:code===undefined?'neutral':code>=51?'rain':code>=2?'cloud':'sun'
+ const text=({sun:'晴',cloud:'陰',rain:'雨',neutral:'未取得天氣'})[condition]
+ const status=(forecast?Math.round(forecast.temperature_2m)+'°C · ':'')+text+(sky.value==='auto'?'':' 預覽')
+ $('.forecast small').textContent=c[0]+' '+time+' · '+status
+ $('.weather div').innerHTML=c[0]+'<small>'+status+'</small>'
+ $('.weather svg').innerHTML=condition==='rain'?'<path d="M8 20a6 6 0 0 1 0-12 9 9 0 0 1 17 1 6 6 0 0 1 1 11ZM10 23l-3 6m11-6-3 6m11-6-3 6"/>':condition==='sun'?'<circle cx="18" cy="16" r="8"/><path d="M18 0v5m0 22v5M2 16h5m22 0h5M6 4l4 4m16 16 4 4M6 28l4-4M26 8l4-4"/>':'<path d="M9 26a7 7 0 0 1 0-14 9 9 0 0 1 17 1 7 7 0 0 1 0 13Z"/>'
+ shell.dataset.part=part;shell.dataset.sky=condition
+ for(const el of [$('#windowView'),$('#vista')]){
+  el.className='panorama '+part+' '+condition
+  el.innerHTML=skyline(+city.value,part==='night')
+ }
+}
+async function weatherNow(){
+ const id=++forecastID,c=cities[+city.value]
+ forecast=undefined;illuminate()
+ try{
+  const response=await fetch('https://api.open-meteo.com/v1/forecast?latitude='+c[2]+'&longitude='+c[3]+'&current=temperature_2m,weather_code',{referrerPolicy:'no-referrer',signal:AbortSignal.timeout(9000)})
+  const {current}=await response.json()
+  if(id===forecastID&&Number.isFinite(current?.temperature_2m)&&Number.isFinite(current.weather_code)){forecast=current;illuminate()}
+ }catch{/* Manual preview stays available offline. */}
+}
+for(const field of [city,phase,sky]){
+ try{field.value=localStorage.getItem('rw.scene.'+field.id)||field.value;if(field.selectedIndex<0)field.selectedIndex=0}catch{}
+ field.onchange=()=>{
+  try{localStorage.setItem('rw.scene.'+field.id,field.value)}catch{}
+  if(field===city)weatherNow();else illuminate()
+ }
+}
+const weatherButton=$('.weather')
+weatherButton.setAttribute('role','button');weatherButton.tabIndex=0
+weatherButton.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();weatherButton.click()}}
+$('#deskLight').dataset.tip='窗景 · 城市與天氣'
+$('#deskLight').setAttribute('aria-label','窗景與天氣')
+$('#deskLight em').textContent='SKY'
+weatherButton.onclick=$('#deskLight').onclick=(keys.children[3]               ).onclick=()=>climate.showModal()
+climate.onclose=wakeRoom
+weatherNow();setInterval(weatherNow,1200000);setInterval(illuminate,60000)
