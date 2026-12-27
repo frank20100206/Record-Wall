@@ -395,3 +395,34 @@ nav :is(button,a):hover{box-shadow:inset 0 0 0 1px #17181c45}
 
 #wall #rack button:focus-visible{outline-color:#385c84}
 #scene .photo[hidden]{display:none}
+
+/* Song requests */
+nav #findMusic,nav #upNext{padding:6px 9px}
+nav #findMusic{border-left:1px solid #17181c21;border-radius:0}
+nav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+#wall:not(.compact) #install{left:192px}
+#wall.compact:not(.small) #install{left:auto;right:0;top:61px}
+#wall.mid nav :is(button,a){padding:7px 6px}
+#wall.tight nav :is(button,a){padding:7px 5px}
+#requests{color:var(--ink);width:min(448px,94vw);max-height:min(580px,86dvh);padding:18px;border:1px solid #fff;border-radius:14px;background:#f9f9fb;box-shadow:0 18px 65px #20203835;font-size:14px}
+#requests[open]{display:flex;flex-direction:column;gap:13px}
+#requests::backdrop{background:#17181c30}
+#requests button{padding:8px 12px;border-radius:7px;font-weight:600}
+#requests button:hover{background:#17181c0c}
+#requests button[aria-pressed=true],#findForm button{background:var(--ink);color:white}
+.requestBar,#findForm,.requestInfo,.matchRow{display:flex;align-items:center;gap:6px}
+#requests #endRequests{margin-left:auto;font:24px/1 Arial;padding:6px 9px}
+#findForm input{min-width:0;flex:1;border-radius:7px;background:white;border:1px solid #17181c28;padding:10px;font:inherit;user-select:text;-webkit-user-select:text}
+.requestInfo{justify-content:space-between;color:#5a5b63;font-size:12px}
+#requestNote{overflow-wrap:anywhere}
+#requests #refreshNext{padding:3px;flex:none;text-decoration:underline}
+#matches{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#matches h3{font-size:12px;margin:10px 0;color:#62636b}
+.matchRow{padding:9px 0;border-top:1px solid #17181c12}
+.matchRow img{width:46px;height:46px;object-fit:contain;margin-right:4px}
+.matchRow>div{flex:1;min-width:0}
+.matchRow b,.matchRow small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.matchRow small,.matchRow a{font-size:11px;color:#61616b}
+.matchRow a{text-decoration:underline}
+#matches .matchRow button{width:36px;height:36px;padding:0;border-radius:50%;border:1px solid #17181c20}
+#matches .matchRow button:hover{background:var(--ink);color:white}

@@ -117,6 +117,16 @@ export async function dispatch(s,api,path,q,post,body){
     return send({})
    }
   }else{
+   if(path==='/api/search'){
+    const term=(q.get('q')||'').trim()
+    if(!term||term.length>250)throw problem(400,'請輸入 1 至 250 個字元。')
+    const page=await api('search?'+new URLSearchParams({q:term,type:'track',limit:'10'}))
+    return (page?.tracks?.items||[]).map(track).filter(Boolean)
+   }
+   if(path==='/api/queue'){
+    const page=await api('me/player/queue')
+    return {current:track(page?.currently_playing),items:(page?.queue||[]).map(track).filter(Boolean)}
+   }
    if(path==='/api/profile'){
     const {id,images,display_name}=await api('me')
     return send({id,images,display_name})
@@ -500,6 +510,7 @@ window.onwheel=e=>{
  if(Math.abs(wheel)>=65){select(focusIndex+Math.sign(wheel));wheel=0}
 }
 window.onkeydown=e=>{
+ if(requests.open)return
  if(e.key==='Escape'){
   if(roomModal()){dismiss();return}
   if(document.body.classList.contains('ambient')){desktopMode(false);return}
@@ -1047,6 +1058,128 @@ if(location.protocol!=='file:'){
 setInterval(tick,400)
 setInterval(()=>{if(!busy&&api.active()&&!device)poll()},12000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&api.active())poll()})
+/* Search and queue share a single dialog across all room views. */
+$('nav').insertAdjacentHTML('beforeend',`
+<button id="findMusic" aria-label="搜尋歌曲" title="搜尋歌曲 (/)"><svg viewBox="0 0 20 20"><circle cx="8" cy="8" r="5.8"/><path d="m12 12 6 6"/></svg></button>
+<button id="upNext" aria-label="待播清單" title="待播清單 (Q)"><svg viewBox="0 0 20 20"><path d="M2 4h16M2 10h8M2 16h8"/><path d="M14 9v8l5-4Z" fill="currentColor"/></svg></button>`)
+document.body.insertAdjacentHTML('beforeend',`
+<dialog id="requests" aria-label="搜尋與待播清單">
+ <div class="requestBar"><button id="findTab">搜尋</button><button id="nextTab">待播清單</button><button id="endRequests" aria-label="關閉">×</button></div>
+ <form id="findForm"><input type="search" maxlength="250" placeholder="歌名、藝人或專輯" aria-label="搜尋歌曲" autocomplete="off" required><button>搜尋</button></form>
+ <div class="requestInfo"><span id="requestNote" role="status"></span><button id="refreshNext">重新整理</button></div>
+ <div id="matches"></div>
+</dialog>`)
+const requests=document.querySelector                   ('#requests') ;
+const queryInput=document.querySelector                  ('#findForm input') ;
+const matches=$('#matches'), note=$('#requestNote')
+let requestID=0,requestBusy=false
+function resultRow(song     ,adding        ,now=false){
+ const row=document.createElement('div')
+ row.className='matchRow'
+ row.innerHTML='<img alt=""><div><b></b><small></small></div>'
+ const art=row.querySelector('img') ;
+ if(song.image)art.src=song.image
+ else art.style.background='#dedee4'
+ row.querySelector('b') .textContent=song.track
+ row.querySelector('small') .textContent=song.artist
+ if(song.url){
+  const link=document.createElement('a')
+  link.href=song.url;link.target='_blank';link.rel='noopener';link.textContent='Spotify ↗'
+  link.setAttribute('aria-label',song.track+' · Spotify')
+  row.querySelector('div') .append(link)
+ }
+ function action(label       ,text       ,play        ){
+  const b=document.createElement('button')
+  b.textContent=text;b.title=label;b.setAttribute('aria-label',label+' '+song.track)
+  b.onclick=async()=>{
+   if(requestBusy)return
+   const id=requestID
+   requestBusy=true;b.disabled=true
+   try{
+    if(song.uri){
+     await sendCommand(play?'play':'queue',[song.uri])
+     if(play&&uri===song.uri){
+      currentSong=song;clearBlind()
+      const index=records.findIndex(r=>r.uri===uri)
+      if(!library&&index>=0)select(index)
+      else if(open)closeRecord()
+      sync()
+     }
+    }else{
+     const i=demos.indexOf(song)
+     if(play){
+      if(library)await goRoom('/')
+      clearBlind();select(i);demoIndex=i;playing=true;stamp(0,210000);sync()
+     }else queue.push(i)
+    }
+    if(id!==requestID)return
+    if(play){requests.close();message('播放中 · '+song.track)}
+    else{note.textContent='已加入待播 · '+song.track;b.textContent='✓'}
+   }catch(e){if(id===requestID)note.textContent=e instanceof Error?e.message:'操作失敗'}
+   finally{requestBusy=false;b.disabled=false}
+  }
+  row.append(b)
+ }
+ if(!now)action('立即播放','▶',true)
+ if(adding)action('加入待播','＋',false)
+ matches.append(row)
+}
+async function showRequests(search        ,submit=false){
+ const id=++requestID
+
+ dismiss()
+ if(!requests.open)requests.showModal()
+ $('#findTab').setAttribute('aria-pressed',String(search))
+ $('#nextTab').setAttribute('aria-pressed',String(!search))
+ $('#findForm').hidden=!search;$('#refreshNext').hidden=search
+ matches.replaceChildren();matches.scrollTop=0
+ const live=api.active()
+ try{
+  if(search){
+   queryInput.focus()
+   const term=queryInput.value.trim()
+   if(!submit||!term){
+    note.textContent=live?'輸入關鍵字，按 Enter 搜尋 Spotify':'Demo · 搜尋展示唱片，登入後可搜尋 Spotify'
+    if(!live)demos.slice(0,6).forEach(s=>resultRow(s,true))
+    return
+   }
+   note.textContent='搜尋中…'
+   const items       =live?await call('search?q='+encodeURIComponent(term)):
+    demos.filter(s=>[s.track,s.artist,s.title].some(v=>v.toLowerCase().includes(term.toLowerCase())))
+   if(id!==requestID)return
+   note.textContent=items.length?(live?'Spotify · 歌曲':'Demo · 展示唱片'):'找不到歌曲，請換個關鍵字。'
+   items.forEach(s=>resultRow(s,true))
+  }else{
+   note.textContent='正在讀取待播清單…'
+   const data=live?await call('queue'):{current:demos[demoIndex],items:queue.map(i=>demos[i])}
+   if(id!==requestID)return
+   note.textContent=live?'Spotify · 播放佇列':'Demo · 無聲預覽'
+   if(data.current){
+    matches.insertAdjacentHTML('beforeend','<h3>目前曲目</h3>')
+    resultRow(data.current,false,true)
+   }
+   matches.insertAdjacentHTML('beforeend','<h3>接下來播放</h3>')
+   if(!data.items.length)matches.insertAdjacentHTML('beforeend','<p>還沒有待播歌曲。搜尋歌曲後，按 ＋ 加入。</p>')
+   data.items.forEach((s     )=>resultRow(s,false))
+  }
+ }catch(e){if(id===requestID)note.textContent=e instanceof Error?e.message:'載入失敗'}
+}
+$('#findMusic').onclick=$('#findTab').onclick=()=>showRequests(true,!!queryInput.value.trim())
+$('#upNext').onclick=$('#nextTab').onclick=$('#refreshNext').onclick=()=>showRequests(false)
+$('#findForm').onsubmit=e=>{e.preventDefault();showRequests(true,true)}
+$('#endRequests').onclick=()=>requests.close()
+requests.onclose=()=>{requestID++;matches.replaceChildren();note.textContent=''}
+requests.onclick=e=>{
+ const rect=requests.getBoundingClientRect()
+ if(e.target===requests&&(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom))requests.close()
+}
+document.addEventListener('keydown',e=>{
+ if(requests.open||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||(e.target           )?.closest('input,textarea,select,[contenteditable]'))return
+ if(e.key==='/'||e.key.toLowerCase()==='q'){
+  e.preventDefault();showRequests(e.key==='/')
+ }
+})
+
 outputLabel()
 init().then(()=>{if(routePath()!=='/')goRoom(routePath(),false)})
 
