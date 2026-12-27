@@ -327,7 +327,7 @@ nav :is(button,a):hover{box-shadow:inset 0 0 0 1px #17181c45}
 .furnished #tuner{left:604px;top:795px;width:110px;height:53px}
 .furnished #handle{left:1309px;top:550px;width:108px;height:151px}
 .furnished #mini{left:1420px;top:564px;width:149px;height:168px}
-#scene:has(.furnished) #turntableHit{display:block;left:1247px;top:482px;width:221px;height:55px;z-index:4;border-radius:0}
+#scene:has(.furnished) #turntableHit{display:block;left:1247px;top:482px;width:221px;height:55px;z-index:1;border-radius:0}
 .furnished #furniture [data-tip]:after,#turntableHit:after{
  content:attr(data-tip);position:absolute;bottom:100%;left:50%;transform:translate(-50%,5px);
  pointer-events:none;white-space:nowrap;background:#17181ce8;color:#fff;font:500 12px Manrope,Arial,sans-serif;
@@ -356,6 +356,17 @@ nav :is(button,a):hover{box-shadow:inset 0 0 0 1px #17181c45}
 }
 .furnished #handle:hover:before,.furnished #handle:focus-visible:before{opacity:.65;transform:translate(-3px,2px)}
 .furnished.drawerOpen #handle:before{opacity:1;transform:translate(-12px,6px)}
+/* Keep visible furniture interactive when only the coffee table is cropped. */
+@media(min-aspect-ratio: 1.96){
+ #wall.furnished #amp{top:751px;left:740px;transform:perspective(480px) rotateX(52deg) scale(.9)}
+ #wall.furnished #amp:is(:hover,:focus-within){transform:translateY(-4px)}
+ #wall.furnished #tuner{top:788px;height:48px}
+}
+@media(min-aspect-ratio: 2.14){
+ #wall.furnished #amp{top:683px;left:672px;transform:scale(.9)}
+ #wall.furnished #furniture #tuner{top:689px;left:560px;height:42px;font:500 10px var(--mono);background:#f0f0f1;box-shadow:0 2px 4px #0002;border-radius:6px}
+ #wall.furnished #tuner em{display:block}
+}
 @media(min-aspect-ratio: 1.96){
  #wall #furniture{top:615px}
  #wall #tray{top:608px}

@@ -357,7 +357,7 @@ function image(el            ,s     ){
 function layout(){
  const scale=Math.max(innerWidth/1600,innerHeight/893)
  const photo=document.querySelector                  ('.photo') ;
- wall.classList.toggle('furnished',photo.naturalWidth>0&&innerWidth/scale>=1400&&innerHeight/scale>=815)
+ wall.classList.toggle('furnished',photo.naturalWidth>0&&innerWidth/scale>=1400&&innerHeight/scale>=600)
  const x=Math.max(240,800-innerWidth/scale/2+8),right=Math.min(1265,800+innerWidth/scale/2-8)
  const top=Math.max(62,446.5-innerHeight/scale/2+8)
  width=right-x
