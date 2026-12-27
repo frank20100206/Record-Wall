@@ -356,6 +356,8 @@ function image(el            ,s     ){
 }
 function layout(){
  const scale=Math.max(innerWidth/1600,innerHeight/893)
+ const photo=document.querySelector                  ('.photo') ;
+ wall.classList.toggle('furnished',photo.naturalWidth>0&&innerWidth/scale>=1400&&innerHeight/scale>=815)
  const x=Math.max(240,800-innerWidth/scale/2+8),right=Math.min(1265,800+innerWidth/scale/2-8)
  const top=Math.max(62,446.5-innerHeight/scale/2+8)
  width=right-x
@@ -505,7 +507,7 @@ window.onkeydown=e=>{
  }
  if(roomModal()||library||['INPUT','TEXTAREA','SELECT'].includes((e.target               )?.tagName))return
  if(e.target===lists||e.altKey||e.ctrlKey||e.metaKey)return
- if(e.code==='Space'&&(e.target               )?.closest('#furniture,#collection,#tray'))return
+ if(e.code==='Space'&&(e.target               )?.closest('#furniture,#collection,#tray,#turntableHit'))return
  if(e.code==='Space'){e.preventDefault();if(!e.repeat)control('toggle')}
  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
   const next=focusIndex+(e.key==='ArrowLeft'?-1:1)
@@ -635,7 +637,7 @@ wall.insertAdjacentHTML('beforeend',`
  </div>
  </div>
  <div id="objects">
-  <button id="deskLight" title="檯燈 · 自動、開、關" aria-label="切換檯燈"><i></i><em>LIGHT</em></button>
+  <button id="deskLight" title="室內光線 · 自動、開、關" aria-label="切換檯燈"><i></i><em>LIGHT</em></button>
   <div><button id="mini" title="迷你播放器" aria-label="迷你播放器">▣ <em>MINI</em></button><button id="full" title="桌面模式" aria-label="桌面模式">⛶ <em>DESK</em></button></div>
  </div>
 </section>
@@ -649,7 +651,16 @@ wall.insertAdjacentHTML('beforeend',`
 <button id="blindCover" hidden><span>?</span>BLIND PICK<small>點一下播放並揭曉</small></button>
 <button id="leave" hidden>↙　返回客廳</button>
 `)
-shell.insertAdjacentHTML('beforeend','<button id="lampHit" title="切換檯燈" aria-label="切換客廳檯燈"></button>')
+shell.insertAdjacentHTML('beforeend','<button id="turntableHit" aria-label="唱機 · 音訊輸出" data-tip="唱機 · 音訊輸出"></button>')
+const spots={full:'座椅 · 沉浸模式',mini:'迷你播放器',handle:'打開歌單櫃',deskLight:'窗邊 · 切換光線',tuner:'黑盒 · 盲抽唱片'}
+for(const [key,label] of Object.entries(spots)){
+ const button=$('#'+key)
+ button.dataset.tip=label
+ button.setAttribute('aria-label',label)
+ button.removeAttribute('title')
+}
+$('.photo').addEventListener('load',layout)
+$('.photo').addEventListener('error',layout)
 const seek=$('#seek')                    ,gain=$('#gain input')                    
 const tray=$('#tray'),blank=$('#blindCover')
 const fmt=(ms       )=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
@@ -861,11 +872,12 @@ $('#remote').onclick=async()=>{
  }catch(e){fail(e)}
 }
 function roomModal(){return !tray.hidden}
-function dismiss(){tray.hidden=true;wall.classList.remove('drawerOpen')}
+function dismiss(){tray.hidden=true;wall.classList.remove('drawerOpen');$('#handle').setAttribute('aria-expanded','false')}
 function showPanel(mode       ){
  const id=mode==='output'?'sound':mode
  if(!tray.hidden&&!$('#'+id).hidden)return dismiss()
  for(const el of tray.querySelectorAll('section'))el.hidden=el.id!==id
+ $('#handle').setAttribute('aria-expanded',String(mode==='drawer'))
  tray.hidden=false;wall.classList.toggle('drawerOpen',mode==='drawer');outputLabel()
  if(mode==='drawer'){
   const crate=$('#crate');crate.replaceChildren()
@@ -893,7 +905,7 @@ function showPanel(mode       ){
 }
 $('#handle').onclick=()=>showPanel('drawer')
 $('#shut').onclick=dismiss
-document.addEventListener('pointerdown',e=>{if(!(e.target           ).closest('#tray,#furniture'))dismiss()})
+document.addEventListener('pointerdown',e=>{if(!(e.target           ).closest('#tray,#furniture,#turntableHit'))dismiss()})
 function clearBlind(){
  blind=false;clearTimeout(blindTimeout);blank.hidden=true;wall.classList.remove('mystery')
 }
@@ -923,10 +935,11 @@ function applyLight(){
 function lamp(){
  light=light==='auto'?(shell.classList.contains('night')?'off':'on'):light===(new Date().getHours()>=18||new Date().getHours()<6?'off':'on')?(light==='on'?'off':'on'):'auto'
  try{localStorage.setItem('roomLight',light)}catch{}
- applyLight();message(light==='auto'?'檯燈 · 跟隨本機時間':light==='on'?'檯燈 · 暖光':'檯燈 · 日光')
+ applyLight();message(light==='auto'?'室內光線 · 跟隨本機時間':light==='on'?'室內光線 · 暖光':'室內光線 · 日光')
 }
 try{light=localStorage.getItem('roomLight')||'auto'}catch{}
-$('#lampHit').onclick=$('#deskLight').onclick=lamp
+$('#turntableHit').onclick=()=>showPanel('output')
+$('#deskLight').onclick=lamp
 applyLight();setInterval(applyLight,60000)
 let miniBox                 =null
 function refreshMini(label       ){
