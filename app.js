@@ -3,6 +3,19 @@ export const scopes=[
  'user-modify-playback-state','user-read-currently-playing',
  'user-top-read','playlist-modify-private','user-library-read'
 ].join(' ')
+// Spotify Web Playback SDK needs all three scopes on its own access token.
+export const playerScopes='streaming user-read-email user-read-private'
+export function checkPlayerGrant(data    ,renewing        ){
+ const rights=new Set(String(data.scope??(renewing?playerScopes:'')).trim().split(/\s+/))
+ const expected=playerScopes.split(' ')
+ if(!data.access_token||rights.size!==expected.length||!expected.every(right=>rights.has(right))){
+  throw Object.assign(problem(403,'播放器權限不符，請重新授權內建播放。'),{stage:'scope'})
+ }
+}
+export function sameAccount(a    ,b    ){
+ if(a?.account_id&&b?.account_id)return a.account_id===b.account_id
+ return Boolean(a?.id&&a.id===b?.id)
+}
                                                                      
                                                                                                                               
 export function problem(status       ,message       ){
@@ -171,7 +184,7 @@ async function consent(audio){
  const challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))
  sessionStorage.setItem(pendingKey,JSON.stringify({state,verifier,audio,back:routePath(),time:Date.now()}))
  return 'https://accounts.spotify.com/authorize?'+new URLSearchParams({
-  client_id:getID(),response_type:'code',state,redirect_uri:home,scope:audio?'streaming':scopes,
+  client_id:getID(),response_type:'code',state,redirect_uri:home,scope:audio?playerScopes:scopes,
   code_challenge_method:'S256',code_challenge:challenge,show_dialog:'true'
  })
 }
@@ -179,10 +192,11 @@ async function exchange(grant,fields){
  const response=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({client_id:getID(),...fields})})
  if(!response.ok||grant.closed){if(!fields.refresh_token&&grant===mainGrant)localStorage.removeItem(prefix+':id');delete grant.tokens;storeGrants();throw problem(401,'授權失效，請重新登入 Spotify。')}
  const data=await response.json()
- if(grant===audioGrant&&String(data.scope??(fields.refresh_token?'streaming':'')).trim()!=='streaming'){
-  delete grant.tokens;storeGrants();throw problem(403,'未取得獨立播放授權。')
+ if(grant===audioGrant){
+  try{checkPlayerGrant(data,!!fields.refresh_token)}
+  catch(e){delete grant.tokens;storeGrants();throw e}
  }
- grant.tokens={access_token:data.access_token,refresh_token:data.refresh_token||grant.tokens?.refresh_token,expires:Date.now()+data.expires_in*1000}
+ grant.tokens={access_token:data.access_token,refresh_token:data.refresh_token||grant.tokens?.refresh_token,expires:Date.now()+data.expires_in*1000,scope:grant===audioGrant?playerScopes:scopes}
  if(fields.refresh_token)storeGrants()
 }
 function renew(s){
@@ -195,7 +209,7 @@ async function finishLogin(){
  const pending=JSON.parse(sessionStorage.getItem(pendingKey)||'null')
  sessionStorage.removeItem(pendingKey)
  history.replaceState({},'',viewURL(pending?.back||'/'))
- if(query.has('error'))localStorage.removeItem(prefix+':id')
+ if(query.has('error')&&!pending?.audio)localStorage.removeItem(prefix+':id')
  if(!pending||pending.state!==query.get('state')||Date.now()-pending.time>600000||!query.get('code')){
   message('未完成授權。請在原分頁重新登入。');return
  }
@@ -204,13 +218,16 @@ async function finishLogin(){
   await exchange(grant,{grant_type:'authorization_code',code:query.get('code'),code_verifier:pending.verifier,redirect_uri:home})
   if(pending.audio){
    const [a,b]=await Promise.all([request(mainGrant,'me'),request(audioGrant,'me')])
-   if(!a.id||a.id!==b.id)throw Error('請使用主登入的同一帳號。')
+   if(!sameAccount(a,b))throw Error('請使用主登入的同一帳號。')
   }else delete audioGrant.tokens
- }catch(e){delete grant.tokens;message(e.message)}
+ }catch(e){delete grant.tokens;if(pending.audio)audioIssue(e.stage==='scope'?'scope':'profile');else message(e.message)}
  storeGrants()
 }
 async function call(route,body){
  if(route==='session'){
+  if(audioGrant.tokens&&audioGrant.tokens.scope!==playerScopes){
+   delete audioGrant.tokens;storeGrants();audioIssue('scope')
+  }
   await finishLogin()
   return {active:!!mainGrant.tokens,embedded:!!mainGrant.tokens&&!!audioGrant.tokens}
  }
@@ -639,13 +656,39 @@ const fmt=(ms       )=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(M
 function stamp(ms       ,length       ){position=ms;duration=length;at=performance.now()}
 function elapsed(){return Math.min(duration,position+(playing?performance.now()-at:0))}
 function sameDevice(){return !embedded||!!device&&device===target}
+let audioNote=''
+function audioIssue(stage       ){
+ const reasons                      ={
+  state:'驗證已過期或被另一次登入取代。請在同一個視窗重新授權一次。',
+  cancel:'已取消播放授權，可繼續使用遙控。',
+  code:'Spotify 沒有回傳授權碼，請檢查回呼網址。',
+  token:'無法交換播放權杖。請確認回呼網址與 Spotify App 設定。',
+  scope:'播放權限不完整或與預期不符。請重新授權播放器。',
+  main:'無法驗證主帳號，請登出後重新登入。',
+  profile:'無法讀取播放帳號資料。請確認此帳號可使用該 Spotify App。',
+  account:'兩次授權的帳號不同。請用與主登入相同的 Spotify 帳號。',
+  limit:'Spotify 暫時限制請求，請稍後重試。',
+  network:'連線失敗，請檢查網路後再試。',
+  sdk:'播放器拒絕此權杖，請重新授權並同意播放器要求的權限。',
+  premium:'內建播放需要 Spotify Premium。',
+  drm:'無法啟動播放器，請確認瀏覽器允許受保護內容。',
+  refresh:'播放權杖更新失敗，請重新授權內建播放。'
+ }
+ const code=Object.hasOwn(reasons,stage)?stage:'audio'
+ audioNote='['+code+'] '+(reasons[code]||'請重新授權內建播放。')
+ outputLabel()
+ message(audioNote)
+}
 function outputLabel(){
  $('#output span').textContent=connecting?'WAIT':device?'LOCAL':embedded?'RETRY':'REMOTE'
  $('#output').classList.toggle('lit',!!device)
  $('#enable').textContent=!api.active()?'登入 Spotify':device?'內建播放已就緒':connecting?'連線中…':embedded?'重新連接':'另外授權內建播放'
  ;($('#enable')                     ).disabled=!!device||connecting
  $('#remote').hidden=!embedded
- $('#sound p').textContent=device?'這個視窗是 Spotify 播放裝置。點一首歌即可在這裡出聲。':connecting?'正在連接 Spotify…':'Premium 可在本機直接播放。另行授權後，此視窗只會接收 streaming 短效權杖。'
+ $('#sound p').textContent=device?'這個視窗是 Spotify 播放裝置。點一首歌即可在這裡出聲。':connecting?'正在連接 Spotify…':'Premium 可直接播放。Spotify 播放器另需串流、電子郵件和私人帳號資料權限，不含歌單或收藏權限。'
+ let note=$('#sound .audioNote')
+ if(!note){note=document.createElement('p');note.className='audioNote';$('#sound p').after(note)}
+ note.hidden=!audioNote;note.textContent=audioNote
 }
 function disconnectSpeaker(){
  ++attempt;device='';connecting=false
@@ -668,7 +711,7 @@ function loadSDK(){
 }
 async function connectSpeaker(){
  if(connecting||device)return
- embedded=true;connecting=true;outputLabel()
+ audioNote='';embedded=true;connecting=true;outputLabel()
  const id=++attempt
  try{
   await loadSDK()
@@ -679,7 +722,7 @@ async function connectSpeaker(){
     try{
      const grant=await call('player-token',{})
      if(id===attempt)cb(grant.token)
-    }catch{if(attempt===id){embedded=false;disconnectSpeaker();message('請點音響重新授權播放。')}}
+    }catch{if(attempt===id){embedded=false;disconnectSpeaker();audioIssue('refresh')}}
    }
   })
   sdk=player
@@ -693,9 +736,13 @@ async function connectSpeaker(){
    message('內建播放已就緒，點一張唱片開始。')
   })
   player.addListener('not_ready',()=>stop('內建播放器離線，請點音響重新連接。'))
-  player.addListener('account_error',()=>stop('內建播放需要 Spotify Premium。'))
-  player.addListener('authentication_error',()=>{if(attempt===id)embedded=false;stop('播放授權失效，請點音響重新授權。')})
-  player.addListener('initialization_error',()=>stop('此瀏覽器無法啟動播放，請確認允許受保護內容。'))
+  for(const [event,stage] of Object.entries({account_error:'premium',authentication_error:'sdk',initialization_error:'drm'})){
+   player.addListener(event,()=>{
+    if(id!==attempt)return
+    if(stage==='sdk')embedded=false
+    disconnectSpeaker();audioIssue(stage)
+   })
+  }
   player.addListener('autoplay_failed',()=>message('瀏覽器已暫停自動播放，請再按一次播放。'))
   player.addListener('playback_error',()=>message('此曲暫時無法播放，請試另一首。'))
   player.addListener('player_state_changed',(state    )=>{
