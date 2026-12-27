@@ -620,7 +620,7 @@ function replace(items       ){
 function reset(){
  lists.hidden=true;$('#name').textContent='Guest';$('#login').textContent='⇥　Login with Spotify'
  ;($('#avatar')                    ).src=avatar
- playing=false;uri='';queue=[];demoIndex=-1;changing=false
+ playing=false;uri='';queue=[];removals.length=0;demoIndex=-1;changing=false
  replace(demos)
 }
 async function loadList(){
@@ -1138,6 +1138,7 @@ const queryInput=document.querySelector                  ('#findForm input') ;
 const matches=$('#matches'), note=$('#requestNote')
 let requestID=0,requestBusy=false
 function openPanel(tab       ){
+ stopSort?.()
  ++requestID
  dismiss()
  if(!requests.open)requests.showModal()
@@ -1261,6 +1262,151 @@ $('#vinylNext').onclick=()=>liveAction('next')
 // Keep editable picks in this tab until the last few seconds of the track.
 
 let sending                  ,handedOff=false,queueTrack='',previousElapsed=0
+// Undo stores removed entries, never a full playback snapshot. Duplicate tracks
+// remain independent and songs already handed off cannot be resurrected.
+const removals                                                                  =[]
+function queueEdit(text       ,focus         ){
+ stackSongs()
+ drawQueue()
+ note.textContent=text
+ const index=focus?queue.indexOf(focus):-1
+ if(index>=0)matches.querySelectorAll                   ('.reorder')[index]?.focus()
+}
+function discard(entry         ){
+ if(sending||!queue.length)return
+ const index=entry?queue.indexOf(entry):0
+ if(index<0)return
+ const before=queue[index-1]
+ const entries=queue.splice(index,entry?1:queue.length)
+ removals.push({entries,before,after:queue[index],index})
+ if(removals.length>20)removals.shift()
+ queueEdit(entry?'已移除 · '+entry.song.track:'已清空客廳待播')
+ $('#undoQueue')?.focus()
+}
+function restore(){
+ if(sending)return
+ const last=removals.pop()
+ if(!last)return
+ const after=last.after?queue.indexOf(last.after):-1
+ const before=last.before?queue.indexOf(last.before):-1
+ const where=after>=0?after:before>=0?before+1:Math.min(last.index,queue.length)
+ queue.splice(where,0,...last.entries)
+ queueEdit('已復原 · '+last.entries.length+' 首',last.entries[0])
+}
+function movePending(entry        ,to       ){
+ const from=queue.indexOf(entry)
+ if(sending||from<0||to<0||to>=queue.length||from===to)return
+ queue.splice(from,1)
+ queue.splice(to,0,entry)
+ queueEdit('已移到第 '+(to+1)+' 首 · '+entry.song.track,entry)
+}
+function queueHeading(){
+ const head=document.createElement('div')
+ head.className='queueHead'
+ head.innerHTML='<h3>客廳待播</h3><button id="undoQueue">↶ 復原</button><button id="clearQueue">全部清空</button>'
+ const [undo,clear]=head.querySelectorAll('button')
+ undo.disabled=!!sending||!removals.length
+ clear.disabled=!!sending||!queue.length
+ undo.onclick=restore;clear.onclick=()=>discard()
+ // Some touch browsers suppress the next click after a drag. Accept taps
+ // only when the finger stays on the same button without scrolling.
+ for(const button of [undo,clear]){
+  let start
+  button.ontouchstart=e=>{start=e.touches.length===1?e.touches[0]:undefined}
+  button.ontouchcancel=()=>{start=undefined}
+  button.addEventListener('touchend',e=>{
+   const t=e.changedTouches[0],first=start
+   start=undefined
+   if(!first||!e.cancelable||e.touches.length||first.identifier!==t.identifier)return
+   if(Math.hypot(first.clientX-t.clientX,first.clientY-t.clientY)>8)return
+   if(document.elementFromPoint(t.clientX,t.clientY)!==button)return
+   e.preventDefault()
+   button.click()
+  },{passive:false})
+ }
+ matches.append(head)
+}
+function nextButton(song     ,entry         ){
+ const b=document.createElement('button')
+ b.className='putFirst'
+ b.title=entry?'移到最前面':'插播下一首'
+ b.setAttribute('aria-label',b.title+' '+song.track)
+ b.innerHTML='<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h14M5 12l5-5 5 5M10 7v10"/></svg>'
+ b.disabled=!!entry&&(queue[0]===entry||!!sending)
+ b.onclick=()=>{
+  if(entry)return movePending(entry,0)
+  queue.splice(sending&&sending===queue[0]?1:0,0,{song})
+  stackSongs()
+  note.textContent='已排在客廳待播最前面 · '+song.track
+ }
+ return b
+}
+let stopSort
+function reorderHandle(row            ,entry        ){
+ const handle=document.createElement('button')
+ handle.className='reorder'
+ handle.textContent='⠿'
+ handle.title='拖曳排序，或按 ↑ ↓ 移動'
+ handle.setAttribute('aria-label','排序 '+entry.song.track+'，按上下鍵移動')
+ handle.disabled=!!sending||queue.length<2
+ handle.onkeydown=e=>{
+  if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return
+  e.preventDefault();e.stopPropagation()
+  movePending(entry,e.key==='Home'?0:e.key==='End'?queue.length-1:queue.indexOf(entry)+(e.key==='ArrowUp'?-1:1))
+ }
+ handle.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0||stopSort||sending)return
+  const id=e.pointerId,rows=Array.from(matches.querySelectorAll             ('.pendingRow'))
+  const from=queue.indexOf(entry)
+  let y=e.clientY,target=from,frame=0
+  handle.setPointerCapture(id)
+  row.classList.add('sorting')
+  const update=()=>{
+   const box=matches.getBoundingClientRect()
+   if(y<box.top+32)matches.scrollTop-=6
+   if(y>box.bottom-32)matches.scrollTop+=6
+   let to=0
+   for(const [i,r] of rows.entries()){
+    const rect=r.getBoundingClientRect()
+    if(i!==from&&rect.top+rect.height/2<y)to++
+   }
+   if(to!==target){
+    rows[target]?.classList.remove('dropBefore','dropAfter')
+    target=to
+    if(to!==from)rows[to]?.classList.add(to<from?'dropBefore':'dropAfter')
+   }
+  }
+  const step=()=>{update();frame=requestAnimationFrame(step)}
+  const cancel=()=>{
+   cancelAnimationFrame(frame)
+   row.classList.remove('sorting')
+   rows[target]?.classList.remove('dropBefore','dropAfter')
+   handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=handle.onpointermove=null
+   if(handle.hasPointerCapture(id))handle.releasePointerCapture(id)
+   stopSort=undefined
+  }
+  stopSort=cancel
+  handle.onpointermove=ev=>{if(ev.pointerId===id)y=ev.clientY}
+  handle.onpointerup=ev=>{
+   if(ev.pointerId!==id)return
+   y=ev.clientY;update();cancel()
+   // Let the original handle receive touchend before replacing its row.
+   if(ev.pointerType==='touch')requestAnimationFrame(()=>movePending(entry,target))
+   else movePending(entry,target)
+  }
+  handle.onlostpointercapture=handle.onpointercancel=cancel
+  step()
+ }
+ row.prepend(handle)
+}
+requests.addEventListener('close',()=>stopSort?.())
+requests.addEventListener('keydown',e=>{
+ if(requests.dataset.panel!=='nextTab')return
+ if(e.key==='Escape'&&stopSort){e.preventDefault();stopSort();return}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&!e.shiftKey){
+  e.preventDefault();if(!e.repeat)restore()
+ }
+})
 function enqueue(song     ){
  queue.push({song})
  stackSongs()
@@ -1274,6 +1420,7 @@ function removePending(entry        ){
 }
 function drawQueue(now      ){
  if(!requests.open||requests.dataset.panel!=='nextTab')return
+ stopSort?.()
  const top=matches.scrollTop
  matches.replaceChildren()
  const current=api.active()?now||currentSong:demos[demoIndex]
@@ -1281,9 +1428,9 @@ function drawQueue(now      ){
   matches.insertAdjacentHTML('beforeend','<h3>目前播放</h3>')
   resultRow(current,false,true)
  }
- matches.insertAdjacentHTML('beforeend','<h3>客廳待播</h3>')
+ queueHeading()
  if(!queue.length)matches.insertAdjacentHTML('beforeend','<p class="queueHelp">按歌曲旁的 ＋ 加入待播。</p>')
- else if(api.active())matches.insertAdjacentHTML('beforeend','<p class="queueHelp">請保持此頁開啟。歌曲剩約 6 秒時，會將第一首送到 Spotify，送出前可按 × 移除。</p>')
+ else matches.insertAdjacentHTML('beforeend','<p class="queueHelp">拖曳 ⠿ 排序，按 ⤒ 插播下一首。'+(api.active()?'保持此頁開啟，曲末約 6 秒時送出第一首。':'')+'</p>')
  for(const entry of queue)resultRow(entry.song,false,false,entry)
  if(api.active()&&spotifyStack.length){
   matches.insertAdjacentHTML('beforeend','<h3>Spotify 序列</h3><p class="queueHelp">已在 Spotify 的曲目，請在 Spotify App 內移除。</p>')
@@ -1377,17 +1524,17 @@ function resultRow(song     ,adding        ,now=false,entry         ){
   row.append(b)
  }
  if(!now)action('立即播放','▶',true)
+ if(adding||entry)row.append(nextButton(song,entry))
  if(adding)row.append(heartButton(song))
  if(adding)action('加入待播','＋',false)
  if(entry){
   const remove=document.createElement('button')
   remove.className='removePending';remove.title='移除待播';remove.textContent='×'
   remove.setAttribute('aria-label','移除待播 '+song.track)
-  remove.onclick=()=>{
-   if(entry===sending)return
-   removePending(entry)
-   note.textContent='已移除 · '+song.track
-  }
+  remove.onclick=()=>discard(entry)
+  remove.disabled=!!sending
+  row.classList.add('pendingRow')
+  reorderHandle(row,entry)
   row.append(remove)
   if(entry===sending)row.querySelectorAll('button').forEach(b=>b.disabled=true)
  }
