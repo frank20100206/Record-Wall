@@ -23,7 +23,7 @@ export function problem(status       ,message       ){
 }
 export function track(t    ){
  if(!t?.uri?.startsWith('spotify:track:')||!t.album||!t.external_urls?.spotify?.startsWith('https://open.spotify.com/'))return null
- return {uri:t.uri,track:t.name,title:t.album.name,artist:t.artists.map((a    )=>a.name).join(', '),
+ return {uri:t.uri,albumId:t.album.id,track:t.name,title:t.album.name,artist:t.artists.map((a    )=>a.name).join(', '),
  year:t.album.release_date?.slice(0,4)||'—',image:t.album.images?.[0]?.url||'',url:t.external_urls.spotify}
 }
 export async function playlistSongs(api         ,id       ){
@@ -129,6 +129,11 @@ export async function dispatch(s,api,path,q,post,body){
     const {action,uris=[],device='',value}=body
     if(typeof device!=='string'||!/^[a-zA-Z0-9_-]{0,160}$/.test(device))throw problem(400,'裝置格式錯誤。')
     if(device&&!s.audio?.tokens)throw problem(403,'請重新授權內建播放。')
+    if(action==='album'){
+     if(!/^[a-zA-Z0-9]{1,64}$/.test(body.albumId||''))throw problem(400,'專輯無效。')
+     await api('me/player/play'+(device?'?device_id='+device:''),'PUT',{context_uri:'spotify:album:'+body.albumId})
+     return {}
+    }
     const suffix=device?'?device_id='+device:''
     if(action==='seek'||action==='volume'){
      if(!Number.isSafeInteger(value)||value<0||value>(action==='seek'?2147483647:100))throw problem(400,'無效的播放設定。')
@@ -143,6 +148,17 @@ export async function dispatch(s,api,path,q,post,body){
     return send({})
    }
   }else{
+   if(path==='/api/album'){
+    const id=q.get('id'),offset=Number(q.get('offset')||0)
+    if(!/^[a-zA-Z0-9]{1,64}$/.test(id||'')||!Number.isSafeInteger(offset)||offset<0)throw problem(400,'專輯或頁碼無效。')
+    const page=await api('albums/'+id+'/tracks?limit=50&offset='+offset)
+    const items=page.items.flatMap(t=>{
+     if(!t||t.is_local||t.is_playable===false)return []
+     const item=track({...t,album:{id}})
+     return item?[{...item,disc:t.disc_number,number:t.track_number,duration:t.duration_ms}]:[]
+    })
+    return {items,next:page.next&&page.items.length?offset+page.items.length:null}
+   }
    if(path==='/api/search'){
     const term=(q.get('q')||'').trim()
     if(!term||term.length>250)throw problem(400,'請輸入 1 至 250 個字元。')
@@ -213,6 +229,12 @@ const key=prefix+':grants',pendingKey=prefix+':oauth'
 const readGrants=()=>JSON.parse(sessionStorage.getItem(key)||'{}')
 const grants=readGrants()
 const mainGrant=grants.main||{},audioGrant=grants.audio||{}
+const combinedScopes=[...new Set((scopes+' '+playerScopes).split(' '))].join(' ')
+function sharedLogin(){return mainGrant.tokens?.scope===combinedScopes}
+function speakerGrant(){
+ if(sharedLogin()&&!mainGrant.tokens.remoteOnly)return mainGrant
+ return audioGrant
+}
 const storeGrants=()=>sessionStorage.setItem(key,JSON.stringify({main:{tokens:mainGrant.tokens},audio:{tokens:audioGrant.tokens}}))
 const b64=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('/','_').replaceAll('+','-').replaceAll('=','')
 const randomString=()=>b64(crypto.getRandomValues(new Uint8Array(48)))
@@ -229,25 +251,32 @@ function configure(){
  localStorage.setItem(prefix+':id',id.trim())
  return true
 }
-async function consent(audio){
+async function consent(audio,combined=false){
  if((!getID()||!audio&&sessionStorage.getItem(pendingKey))&&!configure())return
  const state=randomString(),verifier=randomString()
  const challenge=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))
- sessionStorage.setItem(pendingKey,JSON.stringify({state,verifier,audio,back:routePath(),time:Date.now()}))
+ sessionStorage.setItem(pendingKey,JSON.stringify({state,verifier,audio,combined,back:routePath(),time:Date.now()}))
  return 'https://accounts.spotify.com/authorize?'+new URLSearchParams({
-  client_id:getID(),response_type:'code',state,redirect_uri:home,scope:audio?playerScopes:scopes,
+  client_id:getID(),response_type:'code',state,redirect_uri:home,scope:audio?playerScopes:combined?combinedScopes:scopes,
   code_challenge_method:'S256',code_challenge:challenge,show_dialog:'true'
  })
 }
-async function exchange(grant,fields){
+async function exchange(grant,fields,combined=grant===mainGrant&&sharedLogin()){
  const response=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({client_id:getID(),...fields})})
  if(!response.ok||grant.closed){if(!fields.refresh_token&&grant===mainGrant)localStorage.removeItem(prefix+':id');delete grant.tokens;storeGrants();throw problem(401,'授權失效，請重新登入 Spotify。')}
  const data=await response.json()
+ if(combined){
+  const rights=new Set(String(data.scope??(fields.refresh_token?combinedScopes:'')).split(/\s+/))
+  if(!data.access_token||!combinedScopes.split(' ').every(scope=>rights.has(scope))||rights.size!==combinedScopes.split(' ').length){
+   delete grant.tokens;storeGrants()
+   throw Error('一次授權未取得完整權限，請重新登入或選分開授權。')
+  }
+ }
  if(grant===audioGrant){
   try{checkPlayerGrant(data,!!fields.refresh_token)}
   catch(e){delete grant.tokens;storeGrants();throw e}
  }
- grant.tokens={access_token:data.access_token,refresh_token:data.refresh_token||grant.tokens?.refresh_token,expires:Date.now()+data.expires_in*1000,scope:grant===audioGrant?playerScopes:scopes}
+ grant.tokens={access_token:data.access_token,refresh_token:data.refresh_token||grant.tokens?.refresh_token,expires:Date.now()+data.expires_in*1000,remoteOnly:!!fields.refresh_token&&!!grant.tokens?.remoteOnly,scope:grant===audioGrant?playerScopes:combined?combinedScopes:scopes}
  if(fields.refresh_token)storeGrants()
 }
 function renew(s){
@@ -260,13 +289,13 @@ async function finishLogin(){
  const pending=JSON.parse(sessionStorage.getItem(pendingKey)||'null')
  sessionStorage.removeItem(pendingKey)
  history.replaceState({},'',viewURL(pending?.back||'/'))
- if(query.has('error')&&!pending?.audio)localStorage.removeItem(prefix+':id')
+ if(query.has('error')&&pending?.combined&&pending.state===query.get('state')){message('未完成一次授權，可重新登入並選擇分開授權。');return}
  if(!pending||pending.state!==query.get('state')||Date.now()-pending.time>600000||!query.get('code')){
   message('未完成授權。請在原分頁重新登入。');return
  }
  const grant=pending.audio?audioGrant:mainGrant
  try{
-  await exchange(grant,{grant_type:'authorization_code',code:query.get('code'),code_verifier:pending.verifier,redirect_uri:home})
+  await exchange(grant,{grant_type:'authorization_code',code:query.get('code'),code_verifier:pending.verifier,redirect_uri:home},pending.combined===true&&!pending.audio)
   if(pending.audio){
    const [a,b]=await Promise.all([request(mainGrant,'me'),request(audioGrant,'me')])
    if(!sameAccount(a,b))throw Error('請使用主登入的同一帳號。')
@@ -280,22 +309,26 @@ async function call(route,body){
    delete audioGrant.tokens;storeGrants();audioIssue('scope')
   }
   await finishLogin()
-  return {active:!!mainGrant.tokens,embedded:!!mainGrant.tokens&&!!audioGrant.tokens}
+  return {active:!!mainGrant.tokens,embedded:!!mainGrant.tokens&&!!speakerGrant().tokens}
  }
  if(route==='logout'){
   mainGrant.closed=true;audioGrant.closed=true
   sessionStorage.removeItem(key);sessionStorage.removeItem(pendingKey)
   return {}
  }
- if(route==='authorize-player')return {url:await consent(true)}
- if(route==='disable-player'){delete audioGrant.tokens;storeGrants();return {}}
+ if(route==='authorize-player'){
+  if(sharedLogin()){mainGrant.tokens.remoteOnly=false;storeGrants();return {ready:true}}
+  return {url:await consent(true)}
+ }
+ if(route==='disable-player'){if(sharedLogin())mainGrant.tokens.remoteOnly=true;delete audioGrant.tokens;storeGrants();return {}}
  if(route==='player-token'){
-  if(!audioGrant.tokens)throw Error('請重新授權播放。')
-  if(audioGrant.tokens.expires<Date.now()+60000)await renew(audioGrant)
-  return {token:audioGrant.tokens.access_token}
+  const grant=speakerGrant()
+  if(!grant.tokens)throw Error('請重新授權播放。')
+  if(grant.tokens.expires<Date.now()+60000)await renew(grant)
+  return {token:grant.tokens.access_token}
  }
  const url=new URL('/api/'+route,home)
- mainGrant.audio=audioGrant
+ mainGrant.audio={tokens:speakerGrant().tokens}
  try{
   return await dispatch(mainGrant,(...params)=>request(mainGrant,...params),url.pathname,url.searchParams,!!body,body)
  }catch(e){
@@ -313,13 +346,35 @@ const api={
   if(info.embedded)connectSpeaker().catch(fail)
  },
  active:()=>logged,
- async login(){const url=await consent(false);if(url)location.assign(url)},
+ sharedLogin,
+ async login(){
+  if(!getID()&&!configure())return
+  const dialog=document.querySelector('#loginChoice')
+  if(dialog.open)return
+  dialog.returnValue=''
+  dialog.onclose=async()=>{
+   if(!['combined','split'].includes(dialog.returnValue))return
+   try{
+    const url=await consent(false,dialog.returnValue==='combined')
+    if(url)location.assign(url)
+   }catch(e){fail(e)}
+  }
+  dialog.showModal()
+ },
  async logout(){disconnectSpeaker();await call('logout',{});location.replace(home)},
  profile:()=>call('profile'),playlists:()=>call('lists'),
  songs:async id=>(await call('songs?id='+encodeURIComponent(id))).map(s=>({...s,color:spineColor(s.uri)})),
  now:()=>({uri,playing}),sameDevice:()=>sameDevice(),state:()=>readPlayer(),command:sendCommand
 }
 
+document.body.insertAdjacentHTML('beforeend',`
+<dialog id="loginChoice" aria-labelledby="accessTitle"><form method="dialog">
+ <button class="closeLogin" aria-label="取消登入" value="cancel">×</button>
+ <small>RECORD WALL　/　SPOTIFY</small><h2 id="accessTitle">選擇授權方式</h2>
+ <button value="combined"><b>一次授權</b><span>登入後自動連接內建播放器（Premium）。播放器與唱片牆共用同一枚權杖，能讀取收藏、管理私人歌單及控制播放。</span></button>
+ <button value="split"><b>分開授權</b><span>先登入使用遙控。需要內建播放時再授權，播放器的權杖不含歌單或收藏權限。</span></button>
+ <p>兩種方式啟用內建播放時，都需要串流、電子郵件和私人帳號資料權限。</p>
+</form></dialog>`)
 const settings=document.createElement('button')
 settings.id='roomSettings'
 settings.textContent='⚙ Spotify'
@@ -423,7 +478,7 @@ function layout(){
  count=Math.min(records.length,Math.max(1,Math.floor((end-left+.9)/18.3)))
  rackX=(left+end-count*18.3+.9)/2-x
  rack.style.left=rackX+'px'
- const size=Math.min(1,(width-12)/450,(457-(top-62))/330)
+ const size=Math.min(width<700 ? .74 : 1,(width-12)/450,(457-(top-62))/330)
  wall.style.setProperty('--size',String(Math.max(.27,size)))
  render()
 }
@@ -529,7 +584,7 @@ function pull(i       ){
  },matchMedia('(prefers-reduced-motion: reduce)').matches?0:delay)
 }
 $('#open').onclick=()=>{if(!open)pull(focusIndex)}
-$('#back').onclick=$('#sleeve').onclick=closeRecord
+$('#back').onclick=closeRecord
 $('#bell').onclick=()=>message(latest)
 let drag            =null,original=0,dragged=false,wheel=0,last=0
 rail.onpointerdown=e=>{
@@ -753,10 +808,10 @@ function audioIssue(stage       ){
 function outputLabel(){
  $('#output span').textContent=connecting?'WAIT':device?'LOCAL':embedded?'RETRY':'REMOTE'
  $('#output').classList.toggle('lit',!!device)
- $('#enable').textContent=!api.active()?'登入 Spotify':device?'內建播放已就緒':connecting?'連線中…':embedded?'重新連接':'另外授權內建播放'
+ $('#enable').textContent=!api.active()?'登入 Spotify':device?'內建播放已就緒':connecting?'連線中…':embedded?'重新連接':api.sharedLogin()?'啟用內建播放':'另外授權內建播放'
  ;($('#enable')                     ).disabled=!!device||connecting
  $('#remote').hidden=!embedded
- $('#sound p').textContent=device?'這個視窗是 Spotify 播放裝置。點一首歌即可在這裡出聲。':connecting?'正在連接 Spotify…':'Premium 可直接播放。Spotify 播放器另需串流、電子郵件和私人帳號資料權限，不含歌單或收藏權限。'
+ $('#sound p').textContent=device?'這個視窗是 Spotify 播放裝置。點一首歌即可在這裡出聲。':connecting?'正在連接 Spotify…':api.sharedLogin()?'已一次授權，啟用內建播放不必再次登入。':'Premium 可直接播放。Spotify 播放器另需串流、電子郵件和私人帳號資料權限，不含歌單或收藏權限。'
  let note=$('#sound .audioNote')
  if(!note){note=document.createElement('p');note.className='audioNote';$('#sound p').after(note)}
  note.hidden=!audioNote;note.textContent=audioNote
@@ -826,7 +881,7 @@ async function connectSpeaker(){
    if(follow&&index>=0&&index!==focusIndex)select(index)
    stamp(state.position,state.duration)
    currentSong=records.find(s=>s.uri===uri)||(currentSong?.uri===uri?currentSong:{
-    track:t.name,artist:t.artists?.map((a    )=>a.name).join(', '),uri,
+    albumId:t.album?.uri?.split(':')[2]||t.album?.id,track:t.name,artist:t.artists?.map((a    )=>a.name).join(', '),uri,
     title:t.album?.name||'',image:t.album?.images?.[0]?.url||'',year:'',color:spineColor(uri),
     url:t.id?'https://open.spotify.com/track/'+t.id:''
    })
@@ -850,13 +905,13 @@ async function readPlayer(){
  if(!embedded&&typeof state.volume==='number')volume=state.volume
  return state
 }
-async function sendCommand(action       ,uris         =[],value        ){
+async function sendCommand(action       ,uris         =[],value        ,albumId        ){
  if(action==='next'&&queue.length&&!handedOff)return playPending(queue[0])
  if(embedded&&!device)throw Error(connecting?'內建播放器連線中，請稍候。':'請點音響重新連接，或切換至遙控模式。')
  ++change
  if(device&&action==='play')sdk?.activateElement?.().catch(()=>{})
  if(device&&action==='volume')await sdk.setVolume(value /100)
- else await call('player',{action,uris,device,value})
+ else await call('player',albumId?{action:'album',albumId,device}:{action,uris,device,value})
  ++change
  if(action==='volume')volume=value
  if(action==='seek')stamp(value ,duration)
@@ -931,7 +986,8 @@ $('#enable').onclick=async()=>{
  try{
   if(!api.active())return api.login()
   if(embedded)return await connectSpeaker()
-  const {url}=await call('authorize-player',{back:routePath()})
+  const {url,ready}=await call('authorize-player',{back:routePath()})
+  if(ready)return await connectSpeaker()
   if(url)location.assign(url)
  }catch(e){fail(e)}
 }
@@ -1094,7 +1150,7 @@ async function goRoom(path       ,push=true,load=true){
   if(signal.aborted)return
   await module.discover(api,call,(items       )=>{
    if(signal.aborted)return
-   replace(items.length?items.map(t=>({...t,title:t.track,color:spineColor(t.uri)})):demos)
+   replace(items.length?items.map(t=>({...t,title:t.title||t.track,color:spineColor(t.uri)})):demos)
    $('#back').removeAttribute('aria-pressed')
    $('.brand').hidden=false
   },message,signal,()=>goRoom(path,false))
@@ -1122,7 +1178,7 @@ document.body.insertAdjacentHTML('beforeend',`
  <div class="requestBar"><button id="nowTab">正在播放</button><button id="songsTab">歌單</button><button id="findTab">搜尋</button><button id="nextTab">待播清單</button><button id="endRequests" aria-label="關閉">×</button></div>
  <select id="pickList" aria-label="選擇歌單" hidden></select>
  <section hidden id="liveRecord">
-  <div id="liveStatus"></div><div id="liveSave"></div>
+  <div id="liveStatus"></div><div id="liveSave"></div><button id="liveFlip">翻面看曲目</button>
   <div class="liveDeck"><button id="liveDisc"><i></i></button><img id="liveArt" alt="" hidden></div>
   <h2 id="liveTitle" aria-live="polite"></h2><div id="liveArtist"></div><div id="liveAlbum"></div>
   <a id="liveLink" target="_blank" rel="noopener">Spotify ↗</a>
@@ -1220,6 +1276,7 @@ function renderLive(){
  if(song?.image&&cover.getAttribute('src')!==song.image)cover.src=song.image
  link.hidden=!song?.url
  if(song?.url)link.href=song.url
+ $('#liveFlip').hidden=!song||!!song.uri&&!song.albumId
  $('#liveSave').replaceChildren(...(song?.track?[heartButton(song)]:[]))
  $('#vinylToggle').textContent=active?'Ⅱ':'▶'
  for(const button of panel.querySelectorAll                   ('button')){
@@ -1539,6 +1596,7 @@ function resultRow(song     ,adding        ,now=false,entry         ){
   if(entry===sending)row.querySelectorAll('button').forEach(b=>b.disabled=true)
  }
  matches.append(row)
+ return row
 }
 async function showRequests(search        ,submit=false){
  const id=openPanel(search?'findTab':'nextTab')
@@ -1879,3 +1937,90 @@ $('#deskLight em').textContent='SKY'
 weatherButton.onclick=$('#deskLight').onclick=(keys.children[3]               ).onclick=()=>climate.showModal()
 climate.onclose=wakeRoom
 weatherNow();setInterval(weatherNow,1200000);setInterval(illuminate,60000)
+
+// A jacket back reuses the room's song controls without changing the artwork.
+deck.insertAdjacentHTML('beforeend','<button id="flipSleeve" title="翻面看專輯曲目 (F)">↻　翻面看曲目</button>')
+function flipSelected(){
+ if(open&&!library&&!blind&&concert.hidden)showAlbum(records[focusIndex])
+}
+$('#sleeve').onclick=$('#flipSleeve').onclick=flipSelected
+$('#liveFlip').onclick=()=>{
+ const song=api.active()?(currentSong||records.find(r=>r.uri===uri&&uri)):demos[demoIndex]
+ if(song)showAlbum(song,true)
+}
+document.addEventListener('keydown',e=>{
+ if(e.key.toLowerCase()==='f'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.repeat&&!document.querySelector('dialog[open]')&&!(e.target           )?.closest('input,textarea,select'))flipSelected()
+})
+async function showAlbum(source     ,fromPlayer=false){
+ const id=openPanel('album')
+ const valid=()=>requests.open&&id===requestID
+ const album=source.albumId
+ const demo=!source.uri
+ const songs       =[]
+ const header=document.createElement('section')
+ header.className='albumHeader'
+ header.innerHTML='<div class="sideB"><button>↶ 翻回正面</button><span>RECORD WALL　/　SIDE B</span></div><div class="albumDetails"><img alt=""><div><h2></h2><small></small><a target="_blank" rel="noopener">Spotify ↗</a></div></div><button id="startAlbum" disabled>▶　播放整張</button>'
+ const back=header.querySelector('button')
+ back.onclick=()=>fromPlayer?showLive(false):requests.close()
+ header.querySelector('h2') .textContent=source.title
+ header.querySelector('small') .textContent=[source.artist,source.year].filter(Boolean).join(' · ')
+ const art=header.querySelector('img')
+ if(source.image)art.src=source.image;else art.hidden=true
+ const link=header.querySelector('a')
+ if(album)link.href='https://open.spotify.com/album/'+encodeURIComponent(album)
+ else link.hidden=true
+ matches.append(header.querySelector('.sideB') ,header)
+ const playAll=header.querySelector                   ('#startAlbum')
+ playAll.hidden=demo
+ playAll.onclick=async()=>{
+  if(requestBusy||!album||!songs.length)return
+  playAll.disabled=requestBusy=true
+  try{
+   await sendCommand('play',[songs[0].uri],undefined,album)
+   if(uri===songs[0].uri){currentSong=songs[0];sync()}
+   if(valid())showLive(false)
+  }catch(e){if(valid())note.textContent=e instanceof Error?e.message:'專輯播放失敗'}
+  finally{requestBusy=false;playAll.disabled=false}
+ }
+ let disc=0
+ function add(song     ){
+  const side=song.disc||1
+  if(side!==disc){
+   disc=side
+   const label=document.createElement('h3')
+   label.className='discNumber'
+   label.textContent=demo?'DEMO　/　同藝人示範曲目':'DISC　'+String(disc).padStart(2,'0')
+   matches.append(label)
+  }
+  songs.push(song)
+  const row=resultRow(song,true)
+  const num=document.createElement('span')
+  num.className='trackNumber';num.textContent=String(song.number||songs.length).padStart(2,'0')
+  row.querySelector('img') .replaceWith(num)
+  if(song.duration)row.querySelector('small') .textContent=fmt(song.duration)+' · '+song.artist
+ }
+ if(demo){
+  note.textContent='Demo · 無聲預覽'
+  ;[source,...demos.filter(t=>t!==source&&t.artist===source.artist)].forEach(add)
+  return
+ }
+ if(!album){note.textContent='這首歌沒有專輯資訊，請重新整理播放狀態。';return}
+ async function page(offset       ){
+  note.textContent='正在讀取專輯曲目…'
+  try{
+   const data=await call('album?id='+encodeURIComponent(album )+'&offset='+offset)
+   if(!valid())return
+   for(const track of data.items)add({...track,title:source.title,year:source.year,image:source.image,color:spineColor(track.uri)})
+   playAll.disabled=!songs.length
+   if(data.next!==null)return await page(data.next)
+   note.textContent=songs.length?'按 ▶ 點播、⤒ 插播、＋ 加到待播。':'這張專輯目前沒有可播放的歌曲。'
+  }catch(e){
+   if(!valid())return
+   note.textContent=e instanceof Error?e.message:'專輯載入失敗'
+   const retry=document.createElement('button')
+   retry.textContent='重新讀取';retry.onclick=()=>{retry.remove();page(offset)}
+   matches.append(retry)
+  }
+ }
+ await page(0)
+}

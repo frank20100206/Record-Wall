@@ -614,3 +614,52 @@ nav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;st
  #matches .matchRow img{width:29px;height:29px}
 }
 #requests button:not(.reorder){touch-action:manipulation}
+
+/* Access choice and jacket back */
+#loginChoice{color:var(--ink);width:min(92vw,410px);background:#fafaf9;border:1px solid white;border-radius:15px;padding:26px;box-shadow:0 22px 55px #1e1c3730}
+#loginChoice::backdrop{background:#17181c40}
+#loginChoice small,.sideB span,.discNumber,.trackNumber{font:500 10px var(--mono);letter-spacing:.08em}
+#loginChoice h2{margin:8px 0 21px;letter-spacing:-.04em}
+#loginChoice .closeLogin{float:right;padding:2px 4px;font-size:22px}
+#loginChoice button:not(.closeLogin){display:block;width:100%;padding:16px;margin-top:10px;background:white;text-align:left;border-radius:9px;border:1px solid #17181c22}
+#loginChoice button:not(.closeLogin):hover{border-color:var(--ink)}
+#loginChoice span,#loginChoice p{display:block;color:#55565e;font-size:13px;line-height:1.65;margin:5px 0 0}
+#loginChoice p{font-size:11px;margin-top:18px}
+#flipSleeve{display:none;position:absolute;left:50%;transform:translateX(-50%);top:calc(130px - 130px * var(--size) - 39px);font:500 12px var(--mono);background:#fff9;box-shadow:0 1px 5px #24223015;border:1px solid #17181c14;border-radius:20px;white-space:nowrap;padding:7px 14px}
+.out:not(.mystery) #flipSleeve{display:block;pointer-events:auto}
+#flipSleeve:hover,#flipSleeve:focus-visible,#requests #startAlbum{background:var(--ink);color:white}
+#wall.small #flipSleeve{top:-3px;left:calc(50% + 30px * var(--size))}
+#wall.small #deck{top:126px}
+#wall.small #info{width:min(58%,calc(100% - 143px));max-width:none;bottom:-459px}
+#wall.small #artist,#wall.small #grade{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:13px}
+#wall.small #info h1{font-size:24px;margin:5px 0}
+#wall.small #tinyQueue{bottom:-406px}
+#wall:not(.small) #info{width:calc(50% - 202px)}
+#wall:not(.small).mid #info h1{font-size:32px}
+#wall:not(.small) #artist{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wall:not(.small).mid #player{width:215px;right:12px}
+#wall.small.out #status{top:620px;bottom:auto;left:50%;right:auto;transform:translateX(-50%)}
+#matches>.sideB{position:sticky;top:0;z-index:1;background:#faf9f6}
+#requests[data-panel=album] .albumHeader{padding-top:1px}
+#requests #liveFlip{font-size:12px;padding:8px}
+#requests[data-panel=album]{width:min(94vw,500px);background:#faf9f6;isolation:isolate}
+#requests[data-panel=album]:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(110deg,#d3cabb,#faf9f6 40%,#eeebe5);transform-origin:left center;animation:turnPaper .42s var(--ease) both}
+@keyframes turnPaper{from{transform:perspective(900px) rotateY(78deg)}to{transform:perspective(900px) rotateY(0);opacity:0}}
+#requests[data-panel=album] .requestBar{display:none}
+#requests[data-panel=album] #matches{order:-1}
+.albumHeader{padding:0 4px 12px}
+.sideB,.albumDetails{display:flex;align-items:center;justify-content:space-between}
+.sideB{padding-bottom:10px;border-bottom:1px solid #17181c38;color:#55545c}
+#requests .sideB button{font-size:13px;padding:8px 4px}
+.albumDetails{gap:16px;justify-content:start;margin:15px 0}
+.albumDetails img{width:90px;height:90px;object-fit:contain;box-shadow:0 5px 14px #17181c18}
+.albumDetails h2{font-size:22px;line-height:1.12;letter-spacing:-.035em;margin:0 0 6px;overflow-wrap:anywhere}
+.albumDetails small,.albumDetails a{font-size:12px;color:#56565a}
+.albumDetails a{display:inline-block;margin-top:6px;text-decoration:underline}
+#requests #startAlbum{font-size:13px;padding:10px 16px;border-radius:22px}
+#startAlbum:disabled{opacity:.4}
+.trackNumber{width:26px;text-align:center;color:#66646a}
+#matches .discNumber{border-bottom:1px solid #17181c55;padding:10px 0;margin:0}
+#requests[data-panel=album] .requestInfo{min-height:18px}
+@media(max-width:400px){.albumDetails img{width:74px;height:74px}.albumDetails h2{font-size:19px}.trackNumber{width:18px}}
+#wall.out #info{transition-property:opacity,transform}
