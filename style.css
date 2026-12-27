@@ -583,3 +583,7 @@ nav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;st
 .furnished #furniture #deskLight{left:0;width:185px}
 #wall.furnished #furniture #deskLight:after{margin-left:72px}
 #scene:has(.photo[hidden]) #windowView svg{transform:translateY(-80px)}
+.queueHelp{font-size:12px;line-height:1.6;margin:4px 0 12px;color:#60606a}
+#matches .removePending{font:20px/1 Arial;color:#784334}
+#matches .removePending:hover{background:#853724;color:#fff}
+#matches .matchRow button:disabled{opacity:.4;cursor:wait}

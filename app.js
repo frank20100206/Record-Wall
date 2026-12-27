@@ -374,7 +374,7 @@ const $=(s       )=>document.querySelector             (s)
 const wall=$('#wall'),rack=$('#rack'),deck=$('#deck'),rail=$('#rail'),lists=$('#lists')                     
 
 let records=demos,focusIndex=5,start=0,count=44,width=1025,rackX=180
-let open=false,busy=false,changing=false,playing=false,uri='',demoIndex=-1,queue         =[],version=0
+let open=false,busy=false,changing=false,playing=false,uri='',demoIndex=-1,queue              =[],version=0
 let timer       ,notice       ,latest='Demo · 僅提供無聲互動預覽'
 function message(value       ){
  latest=value
@@ -574,7 +574,7 @@ window.onkeydown=e=>{
  }
 }
 async function poll(follow=false){
- if(!api.active()||quotaStopped||changing||(document.hidden&&!miniWindow))return
+ if(!api.active()||quotaStopped||changing||(document.hidden&&!miniWindow&&!queue.length))return
  const v=version
  try{
   const state=await api.state()
@@ -592,10 +592,10 @@ async function control(action       ){
  const song=records[focusIndex],v=version
  if(!open&&action==='toggle')pull(focusIndex)
  if(records===demos){if(api.active()){message('尚未載入 Spotify 歌單，目前是無聲 Demo。');return}
-  if(action==='queue'){queue.push(focusIndex);sync();message('Demo · 已加入待播清單');return}
+  if(action==='queue'){enqueue(song);message('Demo · 已加入待播清單');return}
   const positionBefore=elapsed()
   if(action==='toggle')playing=demoIndex!==focusIndex||!playing
-  else{select(action==='next'&&queue.length?queue.shift() :focusIndex+(action==='next'?1:-1));playing=true}
+  else{select(action==='next'&&queue.length?demos.indexOf(queue.shift() .song):focusIndex+(action==='next'?1:-1));playing=true}
   if(demoIndex!==focusIndex||elapsed()>=duration)stamp(0,210000);else{position=positionBefore;at=performance.now()}
   demoIndex=focusIndex;sync();if(playing)revealBlind();return
  }
@@ -607,8 +607,8 @@ async function control(action       ){
    await api.command(pause?'pause':'play',same?[]:[...records.slice(focusIndex),...records.slice(0,focusIndex)].map(r=>r.uri))
    uri=song.uri;playing=!pause;sync();if(!pause)revealBlind()
   }else{
-   await api.command(action,[song.uri])
-   if(action==='queue')message('已加入 Spotify 待播清單')
+   if(action==='queue'){enqueue(song);message('已加入客廳待播 · 按 Q 可移除')}
+   else await api.command(action,[song.uri])
   }
  }catch(e){if(v===version)fail(e)}finally{busy=false}
 }
@@ -681,7 +681,7 @@ if(location.protocol!=='file:'&&'serviceWorker' in navigator)navigator.serviceWo
 let sessionChecked=false, cachedSongs            =null, cachedList='',savedIndex=5
 let pane=new AbortController(), miniWindow            =null
 let device='',target='',sdk    =null,connecting=false,attempt=0,embedded=false
-let duration=0,position=0,at=performance.now(),volume=45,currentSong               
+let duration=0,position=0,at=performance.now(),volume=45,currentSong
 let change=0,blind=false,blindTimeout       ,seeking=false
 const shell=$('#scene')
 wall.insertAdjacentHTML('beforeend',`
@@ -721,7 +721,7 @@ for(const [key,label] of Object.entries(spots)){
 }
 $('.photo').addEventListener('load',layout)
 $('.photo').addEventListener('error',layout)
-const seek=$('#seek')                    ,gain=$('#gain input')                    
+const seek=$('#seek')                    ,gain=$('#gain input')
 const tray=$('#tray'),blank=$('#blindCover')
 const fmt=(ms       )=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
 function stamp(ms       ,length       ){position=ms;duration=length;at=performance.now()}
@@ -767,7 +767,7 @@ function disconnectSpeaker(){
  sdk=null
  outputLabel()
 }
-let sdkReady                        
+let sdkReady
 function loadSDK(){
  if((window       ).Spotify?.Player)return Promise.resolve()
  if(!sdkReady)sdkReady=new Promise      ((resolve,reject)=>{
@@ -851,13 +851,14 @@ async function readPlayer(){
  return state
 }
 async function sendCommand(action       ,uris         =[],value        ){
+ if(action==='next'&&queue.length&&!handedOff)return playPending(queue[0])
  if(embedded&&!device)throw Error(connecting?'內建播放器連線中，請稍候。':'請點音響重新連接，或切換至遙控模式。')
  ++change
  if(device&&action==='play')sdk?.activateElement?.().catch(()=>{})
  if(device&&action==='volume')await sdk.setVolume(value /100)
  else await call('player',{action,uris,device,value})
  ++change
- if(action==='volume')volume=value 
+ if(action==='volume')volume=value
  if(action==='seek')stamp(value ,duration)
  if(action==='play'||action==='pause'){
   target=device
@@ -891,7 +892,7 @@ function tick(){
  $('#readout span').textContent=fmt(seeking?Number(seek.value)*duration/1000:ms)
  wall.style.setProperty('--arm-angle',(27+fraction*28)+'deg')
  if(!api.active()&&duration&&playing&&ms>=duration){
-  if(queue.length){demoIndex=queue.shift() ;stamp(0,210000);if(!library)select(demoIndex)}
+  if(queue.length){demoIndex=demos.indexOf(queue.shift() .song);stamp(0,210000);if(!library)select(demoIndex)}
   else playing=false
   sync()
  }
@@ -1029,7 +1030,7 @@ async function mini(){
   miniWindow.addEventListener('pagehide',()=>{if(miniBox===box){miniBox=null;miniWindow=null}},{once:true})
  }else{
   message('迷你播放器已在客廳內開啟，可拖曳黑膠移動。')
-  const handle=box.querySelector('i') 
+  const handle=box.querySelector('i')
   handle.onpointerdown=e=>{
    handle.setPointerCapture(e.pointerId)
    const dx=e.clientX-box.offsetLeft,dy=e.clientY-box.offsetTop
@@ -1244,7 +1245,7 @@ async function liveAction(action       ){
   }else if(action==='seek')stamp(duration*Number(vinylSeek.value)/1000,duration)
   else if(action==='toggle'){stamp(elapsed(),duration);playing=!playing;sync()}
   else{
-   demoIndex=action==='next'&&queue.length?queue.shift() :(demoIndex+(action==='next'?1:-1)+demos.length)%demos.length
+   demoIndex=action==='next'&&queue.length?demos.indexOf(queue.shift() .song):(demoIndex+(action==='next'?1:-1)+demos.length)%demos.length
    if(!library)select(demoIndex)
    stamp(0,210000);playing=true;sync()
   }
@@ -1257,7 +1258,74 @@ $('#liveDisc').onclick=$('#vinylToggle').onclick=()=>liveAction('toggle')
 $('#vinylPrev').onclick=()=>liveAction('previous')
 $('#vinylNext').onclick=()=>liveAction('next')
 
-function resultRow(song     ,adding        ,now=false){
+// Keep editable picks in this tab until the last few seconds of the track.
+
+let sending                  ,handedOff=false,queueTrack='',previousElapsed=0
+function enqueue(song     ){
+ queue.push({song})
+ stackSongs()
+}
+function removePending(entry        ){
+ const i=queue.indexOf(entry)
+ if(i<0)return
+ queue.splice(i,1)
+ stackSongs()
+ drawQueue()
+}
+function drawQueue(now      ){
+ if(!requests.open||requests.dataset.panel!=='nextTab')return
+ const top=matches.scrollTop
+ matches.replaceChildren()
+ const current=api.active()?now||currentSong:demos[demoIndex]
+ if(current?.track){
+  matches.insertAdjacentHTML('beforeend','<h3>目前播放</h3>')
+  resultRow(current,false,true)
+ }
+ matches.insertAdjacentHTML('beforeend','<h3>客廳待播</h3>')
+ if(!queue.length)matches.insertAdjacentHTML('beforeend','<p class="queueHelp">按歌曲旁的 ＋ 加入待播。</p>')
+ else if(api.active())matches.insertAdjacentHTML('beforeend','<p class="queueHelp">請保持此頁開啟。歌曲剩約 6 秒時，會將第一首送到 Spotify，送出前可按 × 移除。</p>')
+ for(const entry of queue)resultRow(entry.song,false,false,entry)
+ if(api.active()&&spotifyStack.length){
+  matches.insertAdjacentHTML('beforeend','<h3>Spotify 序列</h3><p class="queueHelp">已在 Spotify 的曲目，請在 Spotify App 內移除。</p>')
+  spotifyStack.forEach(song=>resultRow(song,false))
+ }
+ matches.scrollTop=top
+}
+async function playPending(entry        ){
+ if(sending||!queue.includes(entry))throw Error('正在處理待播，請稍後再試。')
+ sending=entry;drawQueue()
+ try{
+  await sendCommand('play',[entry.song.uri])
+  currentSong=entry.song
+  removePending(entry);sync()
+ }finally{sending=undefined;drawQueue()}
+}
+async function advancePending(){
+ const songKey=api.active()?uri:String(demoIndex)
+ const ms=elapsed()
+ if(songKey!==queueTrack||ms+3000<previousElapsed&&ms<3000){
+  handedOff=false;queueTrack=songKey;drawQueue()
+ }
+ previousElapsed=ms
+ if(!api.active()||!queue.length||!playing||!uri||!duration||handedOff||sending||seeking||busy||quotaStopped)return
+ const left=duration-ms
+ if(left>6000||left<=0)return
+ const entry=queue[0]
+ sending=entry;handedOff=true;drawQueue()
+ try{
+  await sendCommand('queue',[entry.song.uri])
+  removePending(entry)
+  if(requests.open&&requests.dataset.panel==='nextTab')note.textContent='已送至 Spotify · '+entry.song.track
+ }catch(e){
+  const text='未送出，歌曲仍在客廳待播。'+(e instanceof Error?e.message:'')
+  if(requests.open&&requests.dataset.panel==='nextTab')note.textContent=text
+  else message(text)
+ }finally{sending=undefined;drawQueue()}
+}
+window.addEventListener('roomstate',()=>{if(!api.active())drawQueue()})
+setInterval(advancePending,500)
+
+function resultRow(song     ,adding        ,now=false,entry         ){
  const row=document.createElement('div')
  row.className='matchRow'
  row.innerHTML='<img alt=""><div><b></b><small></small></div>'
@@ -1280,8 +1348,10 @@ function resultRow(song     ,adding        ,now=false){
    const id=requestID
    requestBusy=true;b.disabled=true
    try{
-    if(song.uri){
-     await sendCommand(play?'play':'queue',[song.uri])
+    if(!play)enqueue(song)
+    else if(entry&&song.uri)await playPending(entry)
+    else if(song.uri){
+     await sendCommand('play',[song.uri])
      if(play&&uri===song.uri){
       currentSong=song;clearBlind()
       const index=records.findIndex(r=>r.uri===uri)
@@ -1293,8 +1363,9 @@ function resultRow(song     ,adding        ,now=false){
      const i=demos.indexOf(song)
      if(play){
       if(library)await goRoom('/')
+      if(entry)removePending(entry)
       clearBlind();select(i);demoIndex=i;playing=true;stamp(0,210000);sync()
-     }else {queue.push(i);sync()}
+     }
     }
     if(id!==requestID)return
     if(play&&requests.dataset.panel==='songsTab')showLive(false)
@@ -1308,6 +1379,18 @@ function resultRow(song     ,adding        ,now=false){
  if(!now)action('立即播放','▶',true)
  if(adding)row.append(heartButton(song))
  if(adding)action('加入待播','＋',false)
+ if(entry){
+  const remove=document.createElement('button')
+  remove.className='removePending';remove.title='移除待播';remove.textContent='×'
+  remove.setAttribute('aria-label','移除待播 '+song.track)
+  remove.onclick=()=>{
+   if(entry===sending)return
+   removePending(entry)
+   note.textContent='已移除 · '+song.track
+  }
+  row.append(remove)
+  if(entry===sending)row.querySelectorAll('button').forEach(b=>b.disabled=true)
+ }
  matches.append(row)
 }
 async function showRequests(search        ,submit=false){
@@ -1329,18 +1412,15 @@ async function showRequests(search        ,submit=false){
    note.textContent=items.length?(live?'Spotify · 歌曲':'Demo · 展示唱片'):'找不到歌曲，請換個關鍵字。'
    items.forEach(s=>resultRow(s,true))
   }else{
-   note.textContent='正在讀取待播清單…'
-   const data=live?await call('queue'):{current:demos[demoIndex],items:queue.map(i=>demos[i])}
-   if(id!==requestID)return
-   note.textContent=live?'Spotify · 播放佇列':'Demo · 無聲預覽'
-   window.dispatchEvent(new CustomEvent('queueview',{detail:data.items}))
-   if(data.current){
-    matches.insertAdjacentHTML('beforeend','<h3>目前曲目</h3>')
-    resultRow(data.current,false,true)
+   note.textContent=live?'正在讀取 Spotify…':'Demo · 無聲預覽'
+   drawQueue()
+   if(live){
+    const data=await call('queue')
+    if(id!==requestID)return
+    note.textContent='客廳待播 · 重新整理網頁後清空'
+    window.dispatchEvent(new CustomEvent('queueview',{detail:data.items}))
+    drawQueue(data.current)
    }
-   matches.insertAdjacentHTML('beforeend','<h3>接下來播放</h3>')
-   if(!data.items.length)matches.insertAdjacentHTML('beforeend','<p>還沒有待播歌曲。搜尋歌曲後，按 ＋ 加入。</p>')
-   data.items.forEach((s     )=>resultRow(s,false))
   }
  }catch(e){if(id===requestID)note.textContent=e instanceof Error?e.message:'載入失敗'}
 }
@@ -1496,7 +1576,10 @@ layerLabel()
 $('#furniture').insertAdjacentHTML('beforeend','<button id="stack" hidden aria-label="桌上的待播唱片"></button>')
 const pile=$('#stack')
 pile.onclick=()=>showRequests(false)
-function stackSongs(songs       ){
+let spotifyStack       =[]
+function stackSongs(remote       =spotifyStack){
+ spotifyStack=api.active()?remote:[]
+ const songs=[...queue.map(entry=>entry.song),...spotifyStack]
  pile.hidden=!songs.length
  pile.replaceChildren()
  songs.slice(0,6).reverse().forEach((s,i)=>{
@@ -1509,13 +1592,13 @@ function stackSongs(songs       ){
 }
 let queueTimer=0,lastQueueTrack='',queueEpoch=0
 function updateStack(force=false){
- if(!api.active())return stackSongs(queue.map(i=>demos[i]))
+ if(!api.active())return stackSongs([])
  if(!force&&lastQueueTrack===uri)return
  lastQueueTrack=uri
  const id=++queueEpoch
  clearTimeout(queueTimer)
  queueTimer=window.setTimeout(async()=>{
-  try{const data=await call('queue');if(id===queueEpoch)stackSongs(data.items)}
+  try{const data=await call('queue');if(id===queueEpoch){stackSongs(data.items);drawQueue(data.current)}}
   catch{if(id===queueEpoch)stackSongs([])}
  },850)
 }
@@ -1569,10 +1652,8 @@ async function putDown(e             ){
  if(slot==='save')return collect(song)
  if(slot!=='queue')return
  try{
-  if(api.active()){
-   if(!song.uri)return message('請先選擇 Spotify 歌單')
-   await sendCommand('queue',[song.uri])
-  }else{queue.push(demos.indexOf(song));sync()}
+  if(api.active()&&!song.uri)return message('請先選擇 Spotify 歌單')
+  enqueue(song)
   message('已加入待播 · '+song.track)
  }catch(e){fail(e)}
 }
