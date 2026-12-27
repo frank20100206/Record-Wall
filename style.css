@@ -426,3 +426,41 @@ nav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;st
 .matchRow a{text-decoration:underline}
 #matches .matchRow button{width:36px;height:36px;padding:0;border-radius:50%;border:1px solid #17181c20}
 #matches .matchRow button:hover{background:var(--ink);color:white}
+
+/* Current record and full playlist browser */
+#wall nav :is(button,a){padding-inline:9px}
+#wall nav :is(#nowMusic,#findMusic,#upNext){padding:6px 7px}
+#wall.mid nav :is(button,a){padding-inline:6px}
+#wall.tight nav :is(button,a){padding-inline:4px}
+#readout b{cursor:pointer}
+#readout b:hover{text-decoration:underline}
+#crate>div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px}
+#crate>div button+button{border:0;color:#595962;font-size:12px}
+#requests .requestBar{gap:3px;white-space:nowrap}
+#requests .requestBar button{font-size:13px;padding:9px 10px}
+#requests #endRequests{font-size:22px;padding:4px}
+#requests .requestInfo:has(#requestNote:empty):has(#refreshNext[hidden]){display:none}
+#pickList{width:100%;min-height:42px;padding:8px 12px;background:white;border:1px solid #17181c27;color:var(--ink);border-radius:7px;font:600 14px Manrope,Arial,sans-serif}
+#moreTracks{display:block;margin:8px auto}
+#liveRecord{text-align:center;padding:5px 4px;overflow:auto;scrollbar-width:thin}
+#liveStatus{font:500 10px var(--mono);letter-spacing:.18em;color:#686870}
+.liveDeck{position:relative;width:min(94%,50dvh);aspect-ratio:1.56;margin:22px auto 24px}
+#liveArt{height:100%;position:absolute;left:0;top:0;box-shadow:0 9px 20px #15102129}
+#requests #liveDisc{position:absolute;right:0;top:3%;height:94%;aspect-ratio:1;padding:0;border-radius:50%;box-shadow:2px 4px 12px #15102140;border:4px solid #141416;background:repeating-radial-gradient(#101012 0,#2e2e30 1px,#121214 2px)}
+#liveDisc:after,#liveDisc i{content:"";position:absolute;inset:0;border-radius:50%;animation:spin 1.8s linear infinite paused;background:conic-gradient(from 28deg,transparent,#fff4 13%,transparent 27% 48%,#fff3 64%,transparent 76%)}
+#liveDisc i{inset:31%;background:radial-gradient(circle,#111 4%,#eee 5%,var(--label) 7% 60%,#fff8 61%,var(--label) 63%)}
+#liveDisc i:before{content:"RW";font:500 9px var(--mono);color:white;position:absolute;top:16%;left:50%;translate:-50%}
+#liveRecord.spinning #liveDisc:after,#liveRecord.spinning #liveDisc i{animation-play-state:running}
+
+.liveDeck:has(#liveArt[hidden]) #liveDisc{right:50%;translate:50%}
+#liveTitle{font-size:24px;line-height:1.1;letter-spacing:-.035em;margin:0 0 7px;overflow-wrap:anywhere}
+#liveArtist,#liveAlbum{overflow-wrap:anywhere}
+#liveAlbum,#liveLink{font-size:12px;color:#61616b;margin:4px 0}
+#liveLink{text-decoration:underline}
+.liveTimeline,.liveButtons{display:flex;align-items:center;justify-content:center;gap:12px;margin:16px 0 0}
+.liveTimeline{font:500 10px var(--mono);color:#626269}
+#vinylSeek{accent-color:var(--ink);cursor:pointer;flex:1;min-width:0}
+#requests #vinylToggle{background:var(--ink);color:white;border-radius:50%;width:46px;height:46px}
+#liveRecord button:disabled{opacity:.5;cursor:default}
+@media(max-width:400px){#requests{padding:13px}#requests .requestBar button{font-size:12px;padding:8px 6px}}
+@media(max-height:600px){.liveDeck{width:38dvh;margin:10px auto}#liveTitle{font-size:19px}.liveTimeline,.liveButtons{margin-top:7px}}

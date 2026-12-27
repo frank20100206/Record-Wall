@@ -144,6 +144,17 @@ export async function dispatch(s,api,path,q,post,body){
      if(!page.next||!page.items.length)return send(lists)
     }
    }
+   if(path==='/api/playlist-items'){
+    const id=q.get('id'),offset=Number(q.get('offset')||0)
+    if(!/^[a-zA-Z0-9]+$/.test(id||'')||!Number.isSafeInteger(offset)||offset<0)throw problem(400,'歌單或頁碼無效。')
+    const page=await api('playlists/'+id+'/items?limit=50&offset='+offset)
+    const items=page.items.flatMap(entry=>{
+     const raw=entry?.item??entry?.track
+     const song=track(raw)
+     return song&&!raw.is_local&&raw.is_playable!==false?[song]:[]
+    })
+    return {items,next:page.next&&page.items.length?offset+page.items.length:null}
+   }
    if(path==='/api/songs'&&/^[a-zA-Z0-9]+$/.test(q.get('id')||''))return send(await playlistSongs(api,q.get('id')))
    if(path==='/api/top'){
     const page=await api('me/top/tracks?time_range=short_term&limit=20')
@@ -776,7 +787,11 @@ async function connectSpeaker(){
    target=device;uri=t.uri;playing=!state.paused
    if(follow&&index>=0&&index!==focusIndex)select(index)
    stamp(state.position,state.duration)
-   currentSong=records.find(s=>s.uri===uri)||{track:t.name,artist:t.artists?.map((a    )=>a.name).join(', '),uri}        
+   currentSong=records.find(s=>s.uri===uri)||(currentSong?.uri===uri?currentSong:{
+    track:t.name,artist:t.artists?.map((a    )=>a.name).join(', '),uri,
+    title:t.album?.name||'',image:t.album?.images?.[0]?.url||'',year:'',color:spineColor(uri),
+    url:t.id?'https://open.spotify.com/track/'+t.id:''
+   })
    sync()
   })
   setTimeout(()=>{if(connecting&&attempt===id)stop('連接逾時，請點音響重試。')},20000)
@@ -830,12 +845,17 @@ function updateConsole(){
  tick()
 }
 function tick(){
+ vinylTime()
  const ms=elapsed(),fraction=duration?ms/duration:0
  if(!seeking)seek.value=String(Math.round(fraction*1000))
  seek.disabled=!duration
  $('#readout span').textContent=fmt(seeking?Number(seek.value)*duration/1000:ms)
  wall.style.setProperty('--arm-angle',(27+fraction*28)+'deg')
- if(!api.active()&&duration&&playing&&ms>=duration){playing=false;sync()}
+ if(!api.active()&&duration&&playing&&ms>=duration){
+  if(queue.length){demoIndex=queue.shift() ;stamp(0,210000);if(!library)select(demoIndex)}
+  else playing=false
+  sync()
+ }
 }
 async function transport(action       ){
  if(!api.active()){
@@ -893,6 +913,10 @@ function showPanel(mode       ){
  if(mode==='drawer'){
   const crate=$('#crate');crate.replaceChildren()
   const options=Array.from(lists.options)
+  if(!options.length&&!api.active()){
+   const preview=document.createElement('button')
+   preview.textContent='瀏覽展示唱片';preview.onclick=()=>browsePlaylist();crate.append(preview)
+  }
   if(!options.length){
    const login=document.createElement('button')
    login.textContent=api.active()?'沒有可讀歌單':'登入 Spotify 載入歌單'
@@ -903,14 +927,18 @@ function showPanel(mode       ){
    const b=document.createElement('button')
    b.style.setProperty('--edge',spineColor(p.value))
    b.textContent=(p.value===cachedList?'●　':String(i+1).padStart(2,'0')+'　')+p.text
-   b.onclick=async()=>{
+   const row=document.createElement('div')
+   const shelf=document.createElement('button')
+   shelf.textContent='上架';shelf.setAttribute('aria-label','在唱片牆展示 '+p.text)
+   b.onclick=()=>browsePlaylist(p.value)
+   shelf.onclick=async()=>{
     if(changing)return
     dismiss()
     lists.value=p.value
     if(library)await goRoom('/',true,false)
     await loadList()
    }
-   crate.append(b)
+   row.append(b,shelf);crate.append(row)
   })
  }
 }
@@ -1060,11 +1088,21 @@ setInterval(()=>{if(!busy&&api.active()&&!device)poll()},12000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&api.active())poll()})
 /* Search and queue share a single dialog across all room views. */
 $('nav').insertAdjacentHTML('beforeend',`
+<button id="nowMusic" aria-label="正在播放" title="正在播放 (N)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="2.5"/><path d="M5 10a5 5 0 0 1 5-5"/></svg></button>
 <button id="findMusic" aria-label="搜尋歌曲" title="搜尋歌曲 (/)"><svg viewBox="0 0 20 20"><circle cx="8" cy="8" r="5.8"/><path d="m12 12 6 6"/></svg></button>
 <button id="upNext" aria-label="待播清單" title="待播清單 (Q)"><svg viewBox="0 0 20 20"><path d="M2 4h16M2 10h8M2 16h8"/><path d="M14 9v8l5-4Z" fill="currentColor"/></svg></button>`)
 document.body.insertAdjacentHTML('beforeend',`
-<dialog id="requests" aria-label="搜尋與待播清單">
- <div class="requestBar"><button id="findTab">搜尋</button><button id="nextTab">待播清單</button><button id="endRequests" aria-label="關閉">×</button></div>
+<dialog id="requests" aria-label="唱片播放器">
+ <div class="requestBar"><button id="nowTab">正在播放</button><button id="songsTab">歌單</button><button id="findTab">搜尋</button><button id="nextTab">待播清單</button><button id="endRequests" aria-label="關閉">×</button></div>
+ <select id="pickList" aria-label="選擇歌單" hidden></select>
+ <section hidden id="liveRecord">
+  <div id="liveStatus"></div>
+  <div class="liveDeck"><button id="liveDisc"><i></i></button><img id="liveArt" alt="" hidden></div>
+  <h2 id="liveTitle" aria-live="polite"></h2><div id="liveArtist"></div><div id="liveAlbum"></div>
+  <a id="liveLink" target="_blank" rel="noopener">Spotify ↗</a>
+  <div class="liveTimeline"><span id="vinylTime"></span><input id="vinylSeek" type="range" min="0" max="1000" aria-label="播放進度"><span id="vinylLength"></span></div>
+  <div class="liveButtons"><button id="vinylPrev" aria-label="上一首">◀◀</button><button id="vinylToggle"></button><button id="vinylNext" aria-label="下一首">▶▶</button></div>
+ </section>
  <form id="findForm"><input type="search" maxlength="250" placeholder="歌名、藝人或專輯" aria-label="搜尋歌曲" autocomplete="off" required><button>搜尋</button></form>
  <div class="requestInfo"><span id="requestNote" role="status"></span><button id="refreshNext">重新整理</button></div>
  <div id="matches"></div>
@@ -1073,6 +1111,126 @@ const requests=document.querySelector                   ('#requests') ;
 const queryInput=document.querySelector                  ('#findForm input') ;
 const matches=$('#matches'), note=$('#requestNote')
 let requestID=0,requestBusy=false
+function openPanel(tab       ){
+ ++requestID
+ dismiss()
+ if(!requests.open)requests.showModal()
+ requests.dataset.panel=tab
+ for(const button of requests.querySelectorAll('.requestBar button:not(#endRequests)')){
+  button.setAttribute('aria-pressed',String(button.id===tab))
+ }
+ $('#findForm').hidden=tab!=='findTab'
+ $('#refreshNext').hidden=tab!=='nextTab'
+ $('#pickList').hidden=tab!=='songsTab'
+ $('#liveRecord').hidden=tab!=='nowTab'
+ matches.hidden=tab==='nowTab'
+ matches.replaceChildren();matches.scrollTop=0;note.textContent=''
+ return requestID
+}
+const picker=document.querySelector                   ('#pickList') ;
+async function browsePlaylist(key=picker.value||lists.value){
+ const id=openPanel('songsTab')
+ if(!api.active()){
+  picker.hidden=true
+  note.textContent='Demo · 無聲預覽'
+  demos.forEach(song=>resultRow(song,true))
+  return
+ }
+ picker.replaceChildren(...Array.from(lists.options,p=>new Option(p.text,p.value)))
+ if(!picker.options.length){picker.hidden=true;note.textContent='目前沒有可用的歌單。';return}
+ if(Array.from(picker.options).some(p=>p.value===key))picker.value=key
+ const selected=picker.value
+ async function page(offset       ){
+  if(id!==requestID)return
+  $('#moreTracks')?.remove()
+  note.textContent='正在讀取曲目…'
+  let next=offset
+  try{
+   const data=await call('playlist-items?id='+encodeURIComponent(selected)+'&offset='+offset)
+   if(id!==requestID)return
+   for(const song of data.items)resultRow(song,true)
+   note.textContent=matches.childElementCount?'▶ 立即播放　＋ 加入待播':data.next!=null?'這一批沒有可播放的歌曲。':'歌單中沒有可播放的歌曲。'
+   next=data.next
+  }catch(e){
+   if(id!==requestID)return
+   note.textContent=e instanceof Error?e.message:'無法讀取歌單。'
+  }
+  if(next!=null){
+   const more=document.createElement('button')
+   more.id='moreTracks';more.textContent=next===offset?'重試':'載入更多歌曲'
+   more.onclick=()=>page(next)
+   matches.append(more)
+  }
+ }
+ await page(0)
+}
+picker.onchange=()=>browsePlaylist(picker.value)
+$('#songsTab').onclick=()=>browsePlaylist()
+const vinylSeek=document.querySelector                  ('#vinylSeek') ;
+function vinylTime(){
+ if(!requests.open||requests.dataset.panel!=='nowTab')return
+ const ms=elapsed()
+ $('#vinylTime').textContent=fmt(ms)
+ $('#vinylLength').textContent=fmt(duration)
+ vinylSeek.disabled=!duration
+ if(!vinylSeek.matches(':active'))vinylSeek.value=String(duration?Math.round(ms/duration*1000):0)
+}
+function renderLive(){
+ if(!requests.open||requests.dataset.panel!=='nowTab')return
+ const song=api.active()?(currentSong||records.find(r=>r.uri===uri&&uri)):demos[demoIndex]
+ const cover=document.querySelector                  ('#liveArt') ;
+ const link=document.querySelector                   ('#liveLink') ;
+ const active=!!song&&playing
+ const panel=$('#liveRecord')
+ panel.classList.toggle('spinning',active)
+ panel.style.setProperty('--label',song?.color||spineColor(song?.uri||'idle'))
+ const title=song?.track||'目前沒有歌曲'
+ if($('#liveTitle').textContent!==title)$('#liveTitle').textContent=title
+ $('#liveArtist').textContent=song?.artist||'從歌單或搜尋選一首歌開始播放'
+ $('#liveAlbum').textContent=song?.title!==song?.track?song?.title||'':''
+ $('#liveStatus').textContent=song?(active?'NOW PLAYING':'PAUSED'):'STANDBY'
+ cover.hidden=!song?.image
+ if(song?.image&&cover.getAttribute('src')!==song.image)cover.src=song.image
+ link.hidden=!song?.url
+ if(song?.url)link.href=song.url
+ $('#vinylToggle').textContent=active?'Ⅱ':'▶'
+ for(const button of panel.querySelectorAll                   ('button')){
+  button.disabled=!song
+  if(button.id==='liveDisc'||button.id==='vinylToggle')button.setAttribute('aria-label',active?'暫停':'播放')
+ }
+ vinylTime()
+}
+function showLive(refresh=true){
+ openPanel('nowTab')
+ clearBlind()
+ renderLive()
+ if(refresh&&api.active())poll()
+}
+$('#nowTab').onclick=$('#nowMusic').onclick=$('#readout b').onclick=()=>showLive()
+window.addEventListener('roomstate',renderLive)
+async function liveAction(action       ){
+ if(requestBusy)return
+ requestBusy=true;note.textContent=''
+ try{
+  if(api.active()){
+   if(action==='seek')await sendCommand('seek',[],Math.round(duration*Number(vinylSeek.value)/1000))
+   else await sendCommand(action==='toggle'?(playing?'pause':'play'):action)
+  }else if(action==='seek')stamp(duration*Number(vinylSeek.value)/1000,duration)
+  else if(action==='toggle'){stamp(elapsed(),duration);playing=!playing;sync()}
+  else{
+   demoIndex=action==='next'&&queue.length?queue.shift() :(demoIndex+(action==='next'?1:-1)+demos.length)%demos.length
+   if(!library)select(demoIndex)
+   stamp(0,210000);playing=true;sync()
+  }
+  renderLive()
+ }catch(e){if(requests.dataset.panel==='nowTab')note.textContent=e instanceof Error?e.message:'播放失敗'}
+ finally{requestBusy=false}
+}
+vinylSeek.onchange=()=>liveAction('seek')
+$('#liveDisc').onclick=$('#vinylToggle').onclick=()=>liveAction('toggle')
+$('#vinylPrev').onclick=()=>liveAction('previous')
+$('#vinylNext').onclick=()=>liveAction('next')
+
 function resultRow(song     ,adding        ,now=false){
  const row=document.createElement('div')
  row.className='matchRow'
@@ -1113,7 +1271,8 @@ function resultRow(song     ,adding        ,now=false){
      }else queue.push(i)
     }
     if(id!==requestID)return
-    if(play){requests.close();message('播放中 · '+song.track)}
+    if(play&&requests.dataset.panel==='songsTab')showLive(false)
+    else if(play){requests.close();message('播放中 · '+song.track)}
     else{note.textContent='已加入待播 · '+song.track;b.textContent='✓'}
    }catch(e){if(id===requestID)note.textContent=e instanceof Error?e.message:'操作失敗'}
    finally{requestBusy=false;b.disabled=false}
@@ -1125,14 +1284,7 @@ function resultRow(song     ,adding        ,now=false){
  matches.append(row)
 }
 async function showRequests(search        ,submit=false){
- const id=++requestID
-
- dismiss()
- if(!requests.open)requests.showModal()
- $('#findTab').setAttribute('aria-pressed',String(search))
- $('#nextTab').setAttribute('aria-pressed',String(!search))
- $('#findForm').hidden=!search;$('#refreshNext').hidden=search
- matches.replaceChildren();matches.scrollTop=0
+ const id=openPanel(search?'findTab':'nextTab')
  const live=api.active()
  try{
   if(search){
@@ -1168,13 +1320,19 @@ $('#findMusic').onclick=$('#findTab').onclick=()=>showRequests(true,!!queryInput
 $('#upNext').onclick=$('#nextTab').onclick=$('#refreshNext').onclick=()=>showRequests(false)
 $('#findForm').onsubmit=e=>{e.preventDefault();showRequests(true,true)}
 $('#endRequests').onclick=()=>requests.close()
-requests.onclose=()=>{requestID++;matches.replaceChildren();note.textContent=''}
+requests.onclose=()=>{if(requests.open)return;requestID++;matches.replaceChildren();note.textContent=''}
 requests.onclick=e=>{
  const rect=requests.getBoundingClientRect()
  if(e.target===requests&&(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom))requests.close()
 }
 document.addEventListener('keydown',e=>{
+ if(requests.open&&requests.dataset.panel==='nowTab'&&e.code==='Space'&&!(e.target           )?.closest('button,input,select,a')){
+  e.preventDefault();if(!e.repeat&&!($('#vinylToggle')                     ).disabled)liveAction('toggle')
+  return
+ }
  if(requests.open||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||(e.target           )?.closest('input,textarea,select,[contenteditable]'))return
+ if(e.key.toLowerCase()==='n'){e.preventDefault();showLive();return}
+ if(e.key.toLowerCase()==='l'){e.preventDefault();browsePlaylist();return}
  if(e.key==='/'||e.key.toLowerCase()==='q'){
   e.preventDefault();showRequests(e.key==='/')
  }
