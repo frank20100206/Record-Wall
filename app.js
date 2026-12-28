@@ -1,7 +1,7 @@
 export const scopes=[
  'user-read-private','playlist-read-private','user-read-playback-state',
  'user-modify-playback-state','user-read-currently-playing',
- 'user-top-read','playlist-modify-private','user-library-read'
+ 'user-top-read','playlist-modify-private','user-library-read','user-read-recently-played'
 ].join(' ')
 // Spotify Web Playback SDK needs all three scopes on its own access token.
 export const playerScopes='streaming user-read-email user-read-private'
@@ -165,6 +165,19 @@ export async function dispatch(s,api,path,q,post,body){
     const page=await api('search?'+new URLSearchParams({q:term,type:'track',limit:'10'}))
     return (page?.tracks?.items||[]).map(track).filter(Boolean)
    }
+   if(path==='/api/recent'){
+    try{
+     const page=await api('me/player/recently-played?limit=50')
+     return (page?.items||[]).flatMap(entry=>{
+      const song=track(entry?.track)
+      return song&&!entry.track.is_local&&Number.isFinite(Date.parse(entry.played_at))
+       ?[{...song,playedAt:entry.played_at}]:[]
+     })
+    }catch(e){
+     if(e.status===403)throw problem(403,'請登出後重新登入，允許讀取近期播放。若仍失敗，請確認帳號有此權限。')
+     throw e
+    }
+   }
    if(path==='/api/queue'){
     const page=await api('me/player/queue')
     return {current:track(page?.currently_playing),items:(page?.queue||[]).map(track).filter(Boolean)}
@@ -176,7 +189,7 @@ export async function dispatch(s,api,path,q,post,body){
    if(path==='/api/player'){
     const state=await api('me/player')
     return send({is_playing:state?.is_playing,position:state?.progress_ms,duration:state?.item?.duration_ms,
-     device:state?.device?.id,volume:state?.device?.volume_percent,item:track(state?.item)||{name:state?.item?.name,uri:state?.item?.uri}})
+     deviceName:state?.device?.name,device:state?.device?.id,volume:state?.device?.volume_percent,item:track(state?.item)||{name:state?.item?.name,uri:state?.item?.uri}})
    }
    if(path==='/api/lists'){
     const lists=[]
@@ -230,7 +243,10 @@ const readGrants=()=>JSON.parse(sessionStorage.getItem(key)||'{}')
 const grants=readGrants()
 const mainGrant=grants.main||{},audioGrant=grants.audio||{}
 const combinedScopes=[...new Set((scopes+' '+playerScopes).split(' '))].join(' ')
-function sharedLogin(){return mainGrant.tokens?.scope===combinedScopes}
+function sharedLogin(){
+ const scope=mainGrant.tokens?.scope
+ return scope===combinedScopes||scope===combinedScopes.replace(' user-read-recently-played','')
+}
 function speakerGrant(){
  if(sharedLogin()&&!mainGrant.tokens.remoteOnly)return mainGrant
  return audioGrant
@@ -266,8 +282,9 @@ async function exchange(grant,fields,combined=grant===mainGrant&&sharedLogin()){
  if(!response.ok||grant.closed){if(!fields.refresh_token&&grant===mainGrant)localStorage.removeItem(prefix+':id');delete grant.tokens;storeGrants();throw problem(401,'授權失效，請重新登入 Spotify。')}
  const data=await response.json()
  if(combined){
-  const rights=new Set(String(data.scope??(fields.refresh_token?combinedScopes:'')).split(/\s+/))
-  if(!data.access_token||!combinedScopes.split(' ').every(scope=>rights.has(scope))||rights.size!==combinedScopes.split(' ').length){
+  const rights=new Set(String(data.scope??(fields.refresh_token?grant.tokens.scope:'')).split(/\s+/))
+  const required=fields.refresh_token?grant.tokens.scope:combinedScopes
+  if(!data.access_token||!required.split(' ').every(scope=>rights.has(scope))||rights.size!==required.split(' ').length){
    delete grant.tokens;storeGrants()
    throw Error('一次授權未取得完整權限，請重新登入或選分開授權。')
   }
@@ -276,7 +293,7 @@ async function exchange(grant,fields,combined=grant===mainGrant&&sharedLogin()){
   try{checkPlayerGrant(data,!!fields.refresh_token)}
   catch(e){delete grant.tokens;storeGrants();throw e}
  }
- grant.tokens={access_token:data.access_token,refresh_token:data.refresh_token||grant.tokens?.refresh_token,expires:Date.now()+data.expires_in*1000,remoteOnly:!!fields.refresh_token&&!!grant.tokens?.remoteOnly,scope:grant===audioGrant?playerScopes:combined?combinedScopes:scopes}
+ grant.tokens={access_token:data.access_token,refresh_token:data.refresh_token||grant.tokens?.refresh_token,expires:Date.now()+data.expires_in*1000,remoteOnly:!!fields.refresh_token&&!!grant.tokens?.remoteOnly,scope:grant===audioGrant?playerScopes:combined?(fields.refresh_token?grant.tokens.scope:combinedScopes):scopes}
  if(fields.refresh_token)storeGrants()
 }
 function renew(s){
@@ -373,7 +390,7 @@ document.body.insertAdjacentHTML('beforeend',`
  <small>RECORD WALL　/　SPOTIFY</small><h2 id="accessTitle">選擇授權方式</h2>
  <button value="combined"><b>一次授權</b><span>登入後自動連接內建播放器（Premium）。播放器與唱片牆共用同一枚權杖，能讀取收藏、管理私人歌單及控制播放。</span></button>
  <button value="split"><b>分開授權</b><span>先登入使用遙控。需要內建播放時再授權，播放器的權杖不含歌單或收藏權限。</span></button>
- <p>兩種方式啟用內建播放時，都需要串流、電子郵件和私人帳號資料權限。</p>
+ <p>兩種方式都會要求讀取近期播放。啟用內建播放時，都需要串流、電子郵件和私人帳號資料權限。</p>
 </form></dialog>`)
 const settings=document.createElement('button')
 settings.id='roomSettings'
@@ -736,6 +753,7 @@ if(location.protocol!=='file:'&&'serviceWorker' in navigator)navigator.serviceWo
 let sessionChecked=false, cachedSongs            =null, cachedList='',savedIndex=5
 let pane=new AbortController(), miniWindow            =null
 let device='',target='',sdk    =null,connecting=false,attempt=0,embedded=false
+let following=false,deviceName='',localUntil=0
 let duration=0,position=0,at=performance.now(),volume=45,currentSong
 let change=0,blind=false,blindTimeout       ,seeking=false
 const shell=$('#scene')
@@ -781,7 +799,7 @@ const tray=$('#tray'),blank=$('#blindCover')
 const fmt=(ms       )=>String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')
 function stamp(ms       ,length       ){position=ms;duration=length;at=performance.now()}
 function elapsed(){return Math.min(duration,position+(playing?performance.now()-at:0))}
-function sameDevice(){return !embedded||!!device&&device===target}
+function sameDevice(){return following||!embedded||!!device&&device===target}
 let audioNote=''
 function audioIssue(stage       ){
  const reasons                      ={
@@ -806,18 +824,18 @@ function audioIssue(stage       ){
  message(audioNote)
 }
 function outputLabel(){
- $('#output span').textContent=connecting?'WAIT':device?'LOCAL':embedded?'RETRY':'REMOTE'
- $('#output').classList.toggle('lit',!!device)
- $('#enable').textContent=!api.active()?'登入 Spotify':device?'內建播放已就緒':connecting?'連線中…':embedded?'重新連接':api.sharedLogin()?'啟用內建播放':'另外授權內建播放'
- ;($('#enable')                     ).disabled=!!device||connecting
+ $('#output span').textContent=following?'REMOTE':connecting?'WAIT':device?'LOCAL':embedded?'RETRY':'REMOTE'
+ $('#output').classList.toggle('lit',!!device&&!following)
+ $('#enable').textContent=following&&device?'改在這裡播放':!api.active()?'登入 Spotify':device?'內建播放已就緒':connecting?'連線中…':embedded?'重新連接':api.sharedLogin()?'啟用內建播放':'另外授權內建播放'
+ ;($('#enable')                     ).disabled=!!device&&!following||connecting
  $('#remote').hidden=!embedded
- $('#sound p').textContent=device?'這個視窗是 Spotify 播放裝置。點一首歌即可在這裡出聲。':connecting?'正在連接 Spotify…':api.sharedLogin()?'已一次授權，啟用內建播放不必再次登入。':'Premium 可直接播放。Spotify 播放器另需串流、電子郵件和私人帳號資料權限，不含歌單或收藏權限。'
+ $('#sound p').textContent=following?'正在跟隨 '+(deviceName||'Spotify')+'。播放控制會送到該裝置。':device?'這個視窗是 Spotify 播放裝置。點一首歌即可在這裡出聲。':connecting?'正在連接 Spotify…':api.sharedLogin()?'已一次授權，啟用內建播放不必再次登入。':'Premium 可直接播放。Spotify 播放器另需串流、電子郵件和私人帳號資料權限，不含歌單或收藏權限。'
  let note=$('#sound .audioNote')
  if(!note){note=document.createElement('p');note.className='audioNote';$('#sound p').after(note)}
  note.hidden=!audioNote;note.textContent=audioNote
 }
 function disconnectSpeaker(){
- ++attempt;device='';connecting=false
+ ++attempt;device='';connecting=false;following=false;localUntil=0
  try{sdk?.disconnect()}catch{}
  sdk=null
  outputLabel()
@@ -877,6 +895,8 @@ async function connectSpeaker(){
    if(!t?.uri)return
    const follow=!library&&!blind&&records[focusIndex]?.uri===uri
    const index=records.findIndex(r=>r.uri===t.uri)
+   if(following&&state.paused)return
+   following=false;deviceName='Record Wall';outputLabel()
    target=device;uri=t.uri;playing=!state.paused
    if(follow&&index>=0&&index!==focusIndex)select(index)
    stamp(state.position,state.duration)
@@ -895,28 +915,34 @@ async function readPlayer(){
  const rev=change
  const state=await call('player')
  if(rev!==change||seeking)return {item:{uri},is_playing:playing}
+ if(device&&state.device!==device&&performance.now()<localUntil)return {item:{uri},is_playing:playing}
+ if(device&&!state.device&&playing&&!following)return {item:{uri},is_playing:playing}
  target=state.device||''
- if(embedded&&target!==device){
-  if(device&&uri&&playing)return {item:{uri},is_playing:playing}
+ deviceName=state.deviceName||''
+ following=!!(device&&target&&target!==device&&state.item?.uri&&(state.is_playing||following))
+ outputLabel()
+ if(embedded&&!following&&target!==device){
   stamp(0,0);currentSong=undefined;return {item:{uri:''},is_playing:false}
  }
  stamp(state.position||0,state.duration||0)
  currentSong=state.item?.uri?state.item:undefined
- if(!embedded&&typeof state.volume==='number')volume=state.volume
+ if((!embedded||following)&&typeof state.volume==='number')volume=state.volume
  return state
 }
 async function sendCommand(action       ,uris         =[],value        ,albumId        ){
  if(action==='next'&&queue.length&&!handedOff)return playPending(queue[0])
  if(embedded&&!device)throw Error(connecting?'內建播放器連線中，請稍候。':'請點音響重新連接，或切換至遙控模式。')
  ++change
- if(device&&action==='play')sdk?.activateElement?.().catch(()=>{})
- if(device&&action==='volume')await sdk.setVolume(value /100)
- else await call('player',albumId?{action:'album',albumId,device}:{action,uris,device,value})
+ const output=following?'':device
+ if(output&&action==='play')sdk?.activateElement?.().catch(()=>{})
+ if(output&&action==='volume')await sdk.setVolume(value /100)
+ else await call('player',albumId?{action:'album',albumId,device:output}:{action,uris,device:output,value})
  ++change
  if(action==='volume')volume=value
  if(action==='seek')stamp(value ,duration)
  if(action==='play'||action==='pause'){
-  target=device
+  if(!following)target=device
+  if(output&&action==='play')localUntil=performance.now()+2200
   if(uris.length){
    uri=uris[0];currentSong=records.find(s=>s.uri===uri)
    stamp(0,0)
@@ -985,6 +1011,15 @@ $('#dial').onclick=()=>showPanel('gain')
 $('#enable').onclick=async()=>{
  try{
   if(!api.active())return api.login()
+  if(following&&device&&uri){
+   const external=currentSong,ms=Math.floor(elapsed())
+   following=false
+   try{
+    await sendCommand('play',[uri]);currentSong=external;sync()
+    if(ms>0)await sendCommand('seek',[],ms)
+   }catch(e){following=target!==device;throw e}finally{outputLabel()}
+   return dismiss()
+  }
   if(embedded)return await connectSpeaker()
   const {url,ready}=await call('authorize-player',{back:routePath()})
   if(ready)return await connectSpeaker()
@@ -1166,7 +1201,7 @@ if(location.protocol!=='file:'){
  window.onpopstate=()=>goRoom(routePath(),false)
 }
 setInterval(tick,400)
-setInterval(()=>{if(!busy&&api.active()&&!device)poll()},12000)
+setInterval(()=>{if(!busy&&api.active()&&!connecting)poll()},12000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&api.active())poll()})
 /* Search and queue share a single dialog across all room views. */
 $('nav').insertAdjacentHTML('beforeend',`
@@ -1271,7 +1306,7 @@ function renderLive(){
  if($('#liveTitle').textContent!==title)$('#liveTitle').textContent=title
  $('#liveArtist').textContent=song?.artist||'從歌單或搜尋選一首歌開始播放'
  $('#liveAlbum').textContent=song?.title!==song?.track?song?.title||'':''
- $('#liveStatus').textContent=song?(active?'NOW PLAYING':'PAUSED'):'STANDBY'
+ $('#liveStatus').textContent=song?(active?'NOW PLAYING':'PAUSED')+(deviceName?' · '+deviceName:''):'STANDBY'
  cover.hidden=!song?.image
  if(song?.image&&cover.getAttribute('src')!==song.image)cover.src=song.image
  link.hidden=!song?.url
@@ -1280,7 +1315,7 @@ function renderLive(){
  $('#liveSave').replaceChildren(...(song?.track?[heartButton(song)]:[]))
  $('#vinylToggle').textContent=active?'Ⅱ':'▶'
  for(const button of panel.querySelectorAll                   ('button')){
-  button.disabled=!song&&button.id!=='sit'
+  button.disabled=!song&&button.id!=='sit'&&button.id!=='liveHistory'
   if(button.id==='liveDisc'||button.id==='vinylToggle')button.setAttribute('aria-label',active?'暫停':'播放')
  }
  vinylTime()
@@ -1658,7 +1693,7 @@ init().then(()=>{if(routePath()!=='/')goRoom(routePath(),false)})
 // Listening chair. Artwork stays still while the disc and jacket move.
 wall.insertAdjacentHTML('beforeend',`
 <section id="concert" hidden>
- <div class="pressing"><button id="bigVinyl" aria-label="播放或暫停"><i></i></button><div class="jacket"></div><img alt=""><div class="needle"><i></i></div></div>
+ <div class="pressing"><button id="bigVinyl" aria-label="播放或暫停"><i></i></button><div class="jacket"></div><img alt=""><button class="needle" aria-label="唱臂 · 播放或暫停"><i></i></button></div>
  <div class="liner"><small></small><strong></strong><span></span><a target="_blank" rel="noopener">Open in Spotify ↗</a>
  <div class="line"><i></i></div><div id="concertKeys"><button aria-label="上一首">◀◀</button><button aria-label="播放或暫停">▶</button><button aria-label="下一首">▶▶</button><button aria-label="切換窗景">☼</button></div></div>
 </section>
@@ -1680,7 +1715,7 @@ function listening(){
  const key=(shown.uri||shown.title)+'|'+(shown.image||'').slice(0,130)
  concert.classList.toggle('running',playing&&!!song)
  keys.children[1].textContent=playing?'Ⅱ':'▶'
- $('.liner small').textContent=(!song?'READY':playing?'NOW PLAYING':'PAUSED')+(!api.active()?'  /  SILENT DEMO':'')
+ $('.liner small').textContent=(!song?'READY':playing?'NOW PLAYING':'PAUSED')+(!api.active()?'  /  SILENT DEMO':deviceName?'  /  '+deviceName:'')
  if(pressKey===key)return
  const swap=pressKey&&!matchMedia('(prefers-reduced-motion:reduce)').matches
  pressKey=key
@@ -1812,7 +1847,7 @@ window.addEventListener('queueview',(e            )=>{++queueEpoch;clearTimeout(
 window.addEventListener('roomstate',()=>updateStack())
 
 // Vertical pulls leave horizontal carousel gestures alone.
-document.body.insertAdjacentHTML('beforeend','<div id="paperDisc" hidden></div><div id="landing" hidden><span>＋ 放到桌上待播</span><span>♡ 放入收藏櫃</span></div>')
+document.body.insertAdjacentHTML('beforeend','<div id="paperDisc" hidden></div><div id="landing" hidden><span>＋ 待播</span><span>♡ 收藏</span><span>▶ 放上唱盤</span></div>')
 const paperDisc=$('#paperDisc'),landing=$('#landing')
 let lift
 window.addEventListener('pointerdown',e=>{
@@ -1825,7 +1860,8 @@ window.addEventListener('pointerdown',e=>{
 function destination(e             ){
  const r=shell.getBoundingClientRect(),x=(e.clientX-r.left)*1600/r.width,y=(e.clientY-r.top)*893/r.height
  const t=landing.getBoundingClientRect()
- if(e.clientY>=t.top&&e.clientX>=t.left&&e.clientX<=t.right)return e.clientX<t.left+t.width/2?'queue':'save'
+ if(e.clientY>=t.top&&e.clientX>=t.left&&e.clientX<t.right)return ['queue','save','play'][Math.floor((e.clientX-t.left)*3/t.width)]
+ if(wall.classList.contains('furnished')&&x>=1230&&x<=1475&&y>=437&&y<=541)return 'play'
  if(x>1230&&y>520&&y<800)return 'save'
  if(x>480&&x<1150&&y>735)return 'queue'
  return ''
@@ -1854,6 +1890,7 @@ async function putDown(e             ){
  window.addEventListener('click',block,{once:true,capture:true})
  setTimeout(()=>window.removeEventListener('click',block,true),0)
  if(e.type==='pointercancel')return
+ if(slot==='play')return dropOnDeck(song)
  if(slot==='save')return collect(song)
  if(slot!=='queue')return
  try{
@@ -1874,11 +1911,14 @@ $('.photo').insertAdjacentHTML('afterend','<div id="windowView" aria-hidden="tru
 document.body.insertAdjacentHTML('beforeend',`<dialog id="climate">
  <form method="dialog"><button aria-label="關閉窗景">×</button></form>
  <div id="vista"></div><div class="forecast"><b>窗外</b><small></small>
+ <label>房間<select id="setting"><option value="white">白色客廳</option><option value="jazz">復古爵士酒吧</option><option value="tokyo">東京深夜公寓</option><option value="wood">日式木質聆聽室</option><option value="forest">森林雨天小屋</option></select></label>
+ <label>檯燈<select id="lampMode"><option value="auto">隨唱片換色</option><option value="warm">暖光</option><option value="off">關閉</option></select></label>
  <label>城市<select id="city">${cities.map((c,i)=>'<option value="'+i+'">'+c[0]+'</option>').join('')}</select></label>
  <label>光線<select id="phase"><option value="auto">城市當地時間</option><option value="morning">清晨</option><option value="day">午後</option><option value="dusk">黃昏</option><option value="night">深夜</option></select></label>
  <label>天氣<select id="sky"><option value="auto">即時天氣</option><option value="sun">晴朗</option><option value="cloud">陰天</option><option value="rain">下雨</option></select></label>
  <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather by Open-Meteo ↗</a></div></dialog>`)
 const climate=$('#climate')                     ,city=$('#city')                     ,phase=$('#phase')                     ,sky=$('#sky')
+const setting=$('#setting')                     ,lampMode=$('#lampMode')
 let forecast                                                      ,forecastID=0
 function skyline(index       ,dark        ){
  const towers=[
@@ -1906,10 +1946,11 @@ function illuminate(){
  $('.forecast small').textContent=c[0]+' '+time+' · '+status
  $('.weather div').innerHTML=c[0]+'<small>'+status+'</small>'
  $('.weather svg').innerHTML=condition==='rain'?'<path d="M8 20a6 6 0 0 1 0-12 9 9 0 0 1 17 1 6 6 0 0 1 1 11ZM10 23l-3 6m11-6-3 6m11-6-3 6"/>':condition==='sun'?'<circle cx="18" cy="16" r="8"/><path d="M18 0v5m0 22v5M2 16h5m22 0h5M6 4l4 4m16 16 4 4M6 28l4-4M26 8l4-4"/>':'<path d="M9 26a7 7 0 0 1 0-14 9 9 0 0 1 17 1 7 7 0 0 1 0 13Z"/>'
- shell.dataset.part=part;shell.dataset.sky=condition
+ shell.dataset.part=part;shell.dataset.sky=condition;shell.dataset.room=setting.value;shell.dataset.lamp=lampMode.value
  for(const el of [$('#windowView'),$('#vista')]){
   el.className='panorama '+part+' '+condition
-  el.innerHTML=skyline(+city.value,part==='night')
+  el.innerHTML=(setting.value==='forest'?forestView():skyline(+city.value,part==='night'))+'<i class="cloudBank"></i><i class="drops"></i>'
+  el.dataset.view=setting.value
  }
 }
 async function weatherNow(){
@@ -1921,11 +1962,17 @@ async function weatherNow(){
   if(id===forecastID&&Number.isFinite(current?.temperature_2m)&&Number.isFinite(current.weather_code)){forecast=current;illuminate()}
  }catch{/* Manual preview stays available offline. */}
 }
-for(const field of [city,phase,sky]){
+for(const field of [city,phase,sky,setting,lampMode]){
  try{field.value=localStorage.getItem('rw.scene.'+field.id)||field.value;if(field.selectedIndex<0)field.selectedIndex=0}catch{}
  field.onchange=()=>{
   try{localStorage.setItem('rw.scene.'+field.id,field.value)}catch{}
-  if(field===city)weatherNow();else illuminate()
+  if(field===setting){
+   phase.value=setting.value==='tokyo'?'night':setting.value==='jazz'?'dusk':'auto'
+   sky.value=setting.value==='forest'?'rain':'auto'
+   if(setting.value==='tokyo')city.value='1'
+   try{for(const f of [city,phase,sky])localStorage.setItem('rw.scene.'+f.id,f.value)}catch{}
+  }
+  if(field===city||field===setting)weatherNow();else illuminate()
  }
 }
 const weatherButton=$('.weather')
@@ -2024,3 +2071,125 @@ async function showAlbum(source     ,fromPlayer=false){
  }
  await page(0)
 }
+
+// Room objects and the listening journal share the existing player and queue.
+function forestView(){
+ const trees=(row       )=>Array.from({length:13},(_,i)=>{
+  const x=i*17-6+row*6,h=94+(i*47+row*71)%160
+  return '<path transform="translate('+x+' '+(415+row*52-h)+') scale('+(h/160)+')" d="M0 0L-14 54H-7L-22 90H-12L-32 137H-3V175H3V137H32L12 90H22L7 54H14Z"/>'
+ }).join('')
+ return '<svg viewBox="0 0 185 610" preserveAspectRatio="none"><path fill="#849886" opacity=".55" d="M0 220L94 137L185 226V460H0Z"/><g fill="#546e65" opacity=".5">'+trees(0)+'</g><g fill="#334f49">'+trees(1)+'</g><g fill="#193730">'+trees(2)+'</g></svg>'
+}
+$('#daylight').insertAdjacentHTML('beforebegin','<div id="trim" aria-hidden="true"></div><div id="aura" aria-hidden="true"></div>')
+$('#furniture').insertAdjacentHTML('beforeend',`
+<button id="readingLamp" aria-label="切換檯燈" data-tip="檯燈 · 切換光色"><i></i><b></b></button>
+<button id="monitorBox" aria-label="喇叭音量" data-tip="喇叭 · 音量"><i></i><b></b></button>
+<button id="journal" aria-label="近期播放" data-tip="聆聽筆記 · 近期播放 (H)"><i><b>LISTENING<br>NOTES</b></i><span>近期播放</span></button>
+<button id="terminal" aria-label="復古電腦搜尋" data-tip="電腦 · 搜尋歌曲 (/)"><i>SEARCH<span>_</span></i><b></b></button>
+`)
+$('#turntableHit').insertAdjacentHTML('beforeend','<i></i>')
+$('#terminal').onclick=()=>showRequests(true,!!queryInput.value.trim())
+$('#monitorBox').onclick=()=>showPanel('gain')
+$('#readingLamp').onclick=()=>{
+ lampMode.selectedIndex=(lampMode.selectedIndex+1)%lampMode.options.length
+ lampMode.dispatchEvent(new Event('change'))
+ message('檯燈 · '+lampMode.selectedOptions[0].text)
+}
+$('#journal').onclick=()=>journal()
+$('#liveRecord').insertAdjacentHTML('beforeend','<button id="liveHistory">翻開近期播放</button>')
+$('#liveHistory').onclick=()=>journal()
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey||e.repeat||document.querySelector('dialog[open]')||(e.target           )?.closest('input,textarea,select'))return
+ if(e.key.toLowerCase()==='h'){e.preventDefault();journal()}
+})
+async function journal(){
+ const id=openPanel('journal')
+ const label=document.createElement('div')
+ label.className='journalTitle'
+ label.innerHTML='<small>LISTENING NOTES　/　SPOTIFY</small><strong>近期播放</strong>'
+ matches.append(label)
+ if(!api.active()){
+  note.textContent='登入後可查看同一帳號在手機、電腦和唱片牆的近期播放。'
+  const login=document.createElement('button')
+  login.textContent='登入 Spotify'
+  login.onclick=()=>{requests.close();$('#login').click()}
+  matches.append(login)
+  return
+ }
+ note.textContent='正在向 Spotify 讀取…'
+ try{
+  const songs=await call('recent')
+  if(requestID!==id||!requests.open)return
+  note.textContent=songs.length?'來自 Spotify · 近期歌曲可能稍晚才會出現。':'Spotify 目前沒有提供近期歌曲。'
+  const date=new Intl.DateTimeFormat('zh-TW',{year:'numeric',month:'short',day:'numeric',weekday:'short'})
+  const time=new Intl.DateTimeFormat('zh-TW',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  let day=''
+  for(const song of songs){
+   const when=new Date(song.playedAt)
+   if(day!==date.format(when)){
+    day=date.format(when)
+    const line=document.createElement('h3')
+    line.textContent=day;matches.append(line)
+   }
+   const row=resultRow(song,true)
+   row.querySelector('small') .textContent=time.format(when)+' · '+song.artist
+  }
+ }catch(e){if(requestID===id)note.textContent=e instanceof Error?e.message:'暫時無法翻開筆記。'}
+}
+async function dropOnDeck(song     ){
+ if(busy||changing)return
+ if(api.active()&&!song.uri)return message('請先選擇 Spotify 歌單')
+ const index=records.indexOf(song)
+ if(index<0)return
+ busy=true
+ try{
+  if(api.active())await sendCommand('play',[song.uri])
+  else{demoIndex=index;playing=true;stamp(0,210000)}
+  clearBlind();select(index);view(true);sync()
+ }catch(e){fail(e)}finally{busy=false}
+}
+function glow(){
+ const song=api.active()?currentSong||records.find(s=>uri&&uri===s.uri):demos[demoIndex]
+ const color=song?.color||(song?.uri?spineColor(song.uri):'#ffcb80')
+ shell.style.setProperty('--recordHue',color)
+ shell.classList.toggle('powered',playing)
+ $('#readingLamp').dataset.tip='檯燈 · '+lampMode.selectedOptions[0].text
+}
+window.addEventListener('roomstate',glow)
+lampMode.addEventListener('change',glow)
+glow()
+
+// Drag vertically for fine adjustment. Send only the final volume to Connect.
+const dial=$('#dial')
+let turning
+dial.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return
+ turning={id:e.pointerId,start:e.clientY,base:volume,active:false}
+ dial.setPointerCapture(e.pointerId)
+}
+dial.onpointermove=e=>{
+ if(!turning||turning.id!==e.pointerId)return
+ const delta=turning.start-e.clientY
+ if(!turning.active&&Math.abs(delta)<4)return
+ turning.active=true
+ const n=Math.min(100,Math.max(0,Math.round(turning.base+delta*.6)))
+ gain.value=String(n);dial.dataset.level=n+'%'
+ $('#dial i').style.transform='rotate('+(-135+n*2.7)+'deg)'
+}
+dial.onpointerup=dial.onpointercancel=e=>{
+ if(!turning||turning.id!==e.pointerId)return
+ const moved=turning.active
+ turning=undefined
+ delete dial.dataset.level
+ if(!moved)return
+ if(e.type==='pointercancel'){updateConsole();return}
+ const prevent=(event      )=>{event.preventDefault();event.stopImmediatePropagation()}
+ dial.addEventListener('click',prevent,{once:true,capture:true})
+ setTimeout(()=>dial.removeEventListener('click',prevent,true),300)
+ gain.dispatchEvent(new Event('change'))
+}
+dial.title='上下拖曳調整音量，點一下開啟滑桿'
+
+
+$('.arm').onclick=()=>control('toggle')
+$('.needle').onclick=()=>transport('toggle')
