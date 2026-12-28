@@ -669,7 +669,7 @@ nav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;st
 .furnished #furniture :is(#terminal,#readingLamp,#monitorBox,#journal){
  display:block;position:absolute;pointer-events:auto;padding:0;background:none;overflow:visible
 }
-.furnished #furniture #readingLamp{left:239px;top:535px;width:105px;height:134px}
+.furnished #furniture #readingLamp{left:503px;top:705px;width:105px;height:134px;transform-origin:center bottom;scale:.75}
 #readingLamp i,#readingLamp b,#readingLamp i:after,#readingLamp b:before{position:absolute;display:block;content:""}
 #readingLamp i{bottom:0;left:23px;width:62px;height:12px;border-radius:50%;background:linear-gradient(90deg,#837d76,#eee8da,#aba69c);box-shadow:0 2px #716c65,6px 4px 8px #21150945}
 #readingLamp i:after{height:85px;left:27px;bottom:5px;width:8px;background:linear-gradient(90deg,#615642,#ddcca3,#948267,#67543e);border-radius:3px}
@@ -680,9 +680,9 @@ nav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;st
 #scene[data-lamp=off]{--bulb:transparent}
 [data-lamp=off] #readingLamp b:before{background:#8b837a;box-shadow:none}
 #trim,#aura{position:absolute;inset:0;pointer-events:none}
-#aura{background:radial-gradient(ellipse 226px 155px at 291px 632px,color-mix(in srgb,var(--bulb) 56%,transparent),transparent),radial-gradient(ellipse 330px 170px at 1420px 558px,color-mix(in srgb,var(--bulb) 25%,transparent),transparent);transition:opacity .75s}
+#aura{background:radial-gradient(ellipse 188px 112px at 556px 813px,color-mix(in srgb,var(--bulb) 56%,transparent),transparent),radial-gradient(ellipse 330px 170px at 1420px 558px,color-mix(in srgb,var(--bulb) 25%,transparent),transparent);transition:opacity .75s}
 [data-lamp=off] #aura{opacity:0}
-.furnished #furniture #monitorBox{left:354px;top:569px;width:52px;height:100px;border:3px solid #443f3b;border-radius:3px;background:repeating-linear-gradient(90deg,#2d2c2b 0 1px,#242323 1px 2px);box-shadow:4px 0 #69615b,6px 2px 8px #21180855,0 2px 3px #16141666}
+.furnished #furniture #monitorBox{left:365px;top:569px;width:52px;height:100px;transform-origin:center bottom;scale:.85;border:3px solid #443f3b;border-radius:3px;background:repeating-linear-gradient(90deg,#2d2c2b 0 1px,#242323 1px 2px);box-shadow:4px 0 #69615b,6px 2px 8px #21180855,0 2px 3px #16141666}
 #monitorBox i,#monitorBox b{display:block;position:absolute;left:4px;bottom:8px;width:38px;height:38px;border-radius:50%;background:radial-gradient(#19181a 21%,#0e0e0e 28%,#3e3e3e 56%,#131314 58%,#474648 68%);box-shadow:0 1px 1px #bebcb430}
 #monitorBox b{left:12px;top:11px;width:22px;height:22px}
 .powered #monitorBox i,.powered .speaker:after{animation:pulseCone .95s ease-in-out infinite alternate}
@@ -693,7 +693,7 @@ nav svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6;st
 @keyframes crtBlink{50%{opacity:.15}}
 #terminal b{position:absolute;right:10px;bottom:17px;width:37px;height:3px;background:#373634;border-radius:2px;box-shadow:0 1px #fff9}
 #terminal b:before{content:"";position:absolute;left:-37px;top:-2px;border-radius:50%;width:6px;height:6px;background:#b27844;box-shadow:0 1px 2px #25211d88}
-.furnished #furniture #journal{left:1046px;top:775px;width:65px;height:59px}
+.furnished #furniture #journal{left:1063px;top:779px;width:65px;height:59px;scale:.85}
 #journal i{position:absolute;inset:0;transform:perspective(270px) rotateX(52deg) rotateZ(12deg);background:linear-gradient(90deg,#282425 6%,#716051 7% 11%,#44382c 12%,#604e3d);border-radius:2px 6px 6px 2px;box-shadow:0 4px #e0d8be,0 6px #362e25,4px 9px 6px #2c201655;transition:translate .23s}
 #journal i:before{content:"";position:absolute;inset:0 7px 0 auto;width:3px;background:#211a17cc}
 #journal b{font:500 8px var(--mono);letter-spacing:.03em;color:#e7cb90;display:block;padding-top:14px}
@@ -710,6 +710,7 @@ body:has(#landing[data-over=play]:not([hidden])) #turntableHit{outline:2px dashe
 #landing[data-over=save] span:last-child{background:none;color:var(--ink)}
 #dial{touch-action:none;position:relative;cursor:ns-resize}
 #dial[data-level]:after{content:attr(data-level);position:absolute;bottom:110%;left:0;color:white;background:#181819;border-radius:5px;padding:6px}
+@media(min-aspect-ratio:2.01){.furnished #furniture #readingLamp{display:none}}
 @media(min-aspect-ratio:1.96){.furnished #furniture #journal{top:740px}}
 @media(min-aspect-ratio:2.14){.furnished #furniture #journal{top:675px;left:992px}}
 @media(max-aspect-ratio:1.71){.furnished #furniture #terminal{left:1454px;width:80px;scale:.88;transform-origin:left bottom}}
