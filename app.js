@@ -21,6 +21,22 @@ export function sameAccount(a    ,b    ){
 export function problem(status       ,message       ){
  return Object.assign(new Error(message),{status})
 }
+// Only endpoints returning data need JSON. Never surface upstream body text.
+async function spotifyObject(response         ){
+ const raw=(await response.text()).trim()
+ let data
+ try{data=JSON.parse(raw)}catch{}
+ if(!data||typeof data!=='object'||Array.isArray(data)){
+  throw problem(502,'Spotify 回傳的資料不完整，請稍後再試。')
+ }
+ return data
+}
+async function tokenData(response         ){
+ if(response.status===429||response.status>=500)throw problem(503,'Spotify 暫時無法更新授權，請稍後再試。')
+ const data=await spotifyObject(response)
+ if(!data.access_token||!(Number(data.expires_in)>0))throw problem(502,'Spotify 授權回應不完整，請稍後再試。')
+ return data
+}
 export function track(t    ){
  if(!t?.uri?.startsWith('spotify:track:')||!t.album||!t.external_urls?.spotify?.startsWith('https://open.spotify.com/'))return null
  return {uri:t.uri,albumId:t.album.id,track:t.name,title:t.album.name,artist:t.artists.map((a    )=>a.name).join(', '),
@@ -60,17 +76,31 @@ export async function createSnapshot(s    ,api         ,body    ){
 export function makeRequester(request             ,refresh                           ,wait                              ){
  let blockedUntil=0
  async function api(s        ,path       ,method='GET',body         )             {
-  let retried=false
+  const player=path==='me/player'||path.startsWith('me/player/')
+  const control=player&&method!=='GET'
+  let retried=false,badRead=false,limits=0
   for(;;){
    if(!s.tokens||s.closed)throw problem(401,'請重新登入 Spotify。')
-   if(blockedUntil>Date.now())await wait(blockedUntil-Date.now())
+   const remaining=blockedUntil-Date.now()
+   if(remaining>0){
+    // Never replay a transport command after a long cooldown.
+    if(control||path==='me/player'||limits>2||remaining>15000&&!path.startsWith('me/tracks?')){
+     throw problem(503,'Spotify 請求過於頻繁，請在 '+Math.ceil(remaining/1000)+' 秒後再試。')
+    }
+    await wait(remaining)
+    if(blockedUntil>Date.now())continue
+   }
    if(s.closed||!s.tokens)throw problem(401,'請重新登入 Spotify。')
    if(Date.now()+45000>=s.tokens.expires)await refresh(s)
    const current=s.tokens.access_token
-   const res=await request('https://api.spotify.com/v1/'+path,{
+   let res
+   try{res=await request('https://api.spotify.com/v1/'+path,{
     method, headers:{Authorization:'Bearer '+current,...(body?{'Content-Type':'application/json'}:{})},
-    body:JSON.stringify(body),signal:AbortSignal.timeout(25000)
-   })
+    body:JSON.stringify(body),signal:AbortSignal.timeout(player?8000:20000)
+   })}catch(e){
+    if((e         ).name==='TimeoutError')throw problem(504,'Spotify 連線逾時，請確認播放狀態後再試。')
+    throw e
+   }
    if(s.closed)throw problem(401,'已登出。')
    if(res.status===401){
     if(retried){delete s.tokens;throw problem(401,'授權已失效，請重新登入。')}
@@ -79,17 +109,28 @@ export function makeRequester(request             ,refresh                      
    }
    if(res.status===429){
     const data=await res.json().catch(()=>({}))
-    if([data.reason,data.error?.reason].includes('QUOTA_EXCEEDED'))throw problem(429,'Spotify 配額已用完，應用程式暫時無法使用。')
+    if([data?.reason,data?.error?.reason].includes('QUOTA_EXCEEDED'))throw problem(429,'Spotify 配額已用完，應用程式暫時無法使用。')
     const seconds=Number(res.headers.get('Retry-After')||5)
-    blockedUntil=Date.now()+1000*(Number.isFinite(seconds)?Math.max(.1,seconds):5)
+    limits++
+    blockedUntil=Math.max(blockedUntil,Date.now()+1000*(Number.isFinite(seconds)?Math.max(.1,seconds):5))
     continue
    }
    if(res.status===403)throw problem(403,'請確認 Premium、Personal 使用者名單和授權範圍，再登出重新登入。')
    if(res.status===404&&path.startsWith('me/player'))throw problem(404,'請先在手機或電腦開啟 Spotify，播放任一首歌以喚醒裝置。')
    if(!res.ok)throw problem(res.status,'Spotify 無法完成要求（'+res.status+'）。')
-   if(res.status===204)return null
-   const raw=await res.text()
-   return raw?JSON.parse(raw):null
+   if(control||method==='POST'&&path.endsWith('/items')){
+    // Success is indicated by HTTP status. Some devices send text instead of JSON.
+    res.body?.cancel().catch(()=>{})
+    return null
+   }
+   if(res.status===204&&path==='me/player')return null
+   try{return await spotifyObject(res)}
+   catch(e){
+    if((e         ).name==='TimeoutError')throw problem(504,'Spotify 讀取逾時，請稍後再試。')
+    if(method!=='GET'||badRead||(e       ).status!==502)throw e
+    badRead=true
+    await wait(300)
+   }
   }
  }
  return api
@@ -278,9 +319,10 @@ async function consent(audio,combined=false){
  })
 }
 async function exchange(grant,fields,combined=grant===mainGrant&&sharedLogin()){
- const response=await fetch('https://accounts.spotify.com/api/token',{method:'POST',body:new URLSearchParams({client_id:getID(),...fields})})
- if(!response.ok||grant.closed){if(!fields.refresh_token&&grant===mainGrant)localStorage.removeItem(prefix+':id');delete grant.tokens;storeGrants();throw problem(401,'授權失效，請重新登入 Spotify。')}
- const data=await response.json()
+ const response=await fetch('https://accounts.spotify.com/api/token',{method:'POST',signal:AbortSignal.timeout(12000),body:new URLSearchParams({client_id:getID(),...fields})})
+ if((!response.ok&&response.status<500&&response.status!==429)||grant.closed){if(!fields.refresh_token&&grant===mainGrant)localStorage.removeItem(prefix+':id');delete grant.tokens;storeGrants();throw problem(401,'授權失效，請重新登入 Spotify。')}
+ const data=await tokenData(response)
+ if(grant.closed)throw problem(401,"已登出。")
  if(combined){
   const rights=new Set(String(data.scope??(fields.refresh_token?grant.tokens.scope:'')).split(/\s+/))
   const required=fields.refresh_token?grant.tokens.scope:combinedScopes
@@ -896,6 +938,7 @@ async function connectSpeaker(){
    const follow=!library&&!blind&&records[focusIndex]?.uri===uri
    const index=records.findIndex(r=>r.uri===t.uri)
    if(following&&state.paused)return
+   ++change // An SDK event supersedes any older in-flight playback read.
    following=false;deviceName='Record Wall';outputLabel()
    target=device;uri=t.uri;playing=!state.paused
    if(follow&&index>=0&&index!==focusIndex)select(index)
@@ -911,8 +954,25 @@ async function connectSpeaker(){
   if(!await player.connect())stop('無法連接內建播放器。')
  }catch(e){if(id===attempt)disconnectSpeaker();throw e}
 }
+let playerRead
+let pendingPoll=0,followPending=false
+function schedulePoll(follow        ){
+ followPending ||= follow
+ clearTimeout(pendingPoll)
+ pendingPoll=window.setTimeout(()=>{
+  const focus=followPending
+  followPending=false
+  poll(focus)
+ },950)
+}
 async function readPlayer(){
  const rev=change
+ if(playerRead?.revision===rev)return playerRead.task
+ const task=readPlayerOnce(rev)
+ playerRead={revision:rev,task}
+ try{return await task}finally{if(playerRead?.task===task)playerRead=undefined}
+}
+async function readPlayerOnce(rev       ){
  const state=await call('player')
  if(rev!==change||seeking)return {item:{uri},is_playing:playing}
  if(device&&state.device!==device&&performance.now()<localUntil)return {item:{uri},is_playing:playing}
@@ -951,7 +1011,7 @@ async function sendCommand(action       ,uris         =[],value        ,albumId 
  }
  sync()
  if(action==='queue')window.dispatchEvent(new CustomEvent('queued',{detail:uris[0]}))
- if(!['volume','queue'].includes(action))setTimeout(()=>poll(action==='previous'||action==='next'),950)
+ if(!['volume','queue'].includes(action))schedulePoll(action==='previous'||action==='next')
 }
 function updateConsole(){
  const song=api.active()?currentSong||records.find(s=>s.uri===uri):demos[demoIndex]
