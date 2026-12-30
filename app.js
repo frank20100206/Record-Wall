@@ -770,7 +770,7 @@ wall.insertAdjacentHTML('beforeend',`
  </div>
  </div>
  <div id="objects">
-  <button id="deskLight" title="室內光線 · 自動、開、關" aria-label="切換檯燈"><i></i><em>LIGHT</em></button>
+  <button id="deskLight" title="窗景與天氣" aria-label="窗景與天氣"><i></i><em>LIGHT</em></button>
   <div><button id="mini" title="迷你播放器" aria-label="迷你播放器">▣ <em>MINI</em></button><button id="full" title="桌面模式" aria-label="桌面模式">⛶ <em>DESK</em></button></div>
  </div>
 </section>
@@ -784,7 +784,7 @@ wall.insertAdjacentHTML('beforeend',`
 <button id="blindCover" hidden><span>?</span>BLIND PICK<small>點一下播放並揭曉</small></button>
 <button id="leave" hidden>↙　返回客廳</button>
 `)
-shell.insertAdjacentHTML('beforeend','<button id="turntableHit" aria-label="唱機 · 音訊輸出" data-tip="唱機 · 音訊輸出"></button>')
+shell.insertAdjacentHTML('beforeend','<button id="turntableHit" aria-label="3D 唱盤 · 拉近 (T)" data-tip="3D 唱盤 · 拉近 (T)"></button>')
 const spots={full:'座椅 · 沉浸模式',mini:'迷你播放器',handle:'打開歌單櫃',deskLight:'窗邊 · 切換光線',tuner:'黑盒 · 盲抽唱片'}
 for(const [key,label] of Object.entries(spots)){
  const button=$('#'+key)
@@ -1094,7 +1094,7 @@ $('#tuner').onclick=async()=>{
  select(index);view(true);updateConsole()
 }
 blank.onclick=()=>{if((api.active()?records[focusIndex].uri===uri:demoIndex===focusIndex)&&playing)revealBlind();else control('toggle')}
-$('#turntableHit').onclick=()=>showPanel('output')
+
 let miniBox                 =null
 function refreshMini(label       ){
  if(!miniBox)return
@@ -1315,7 +1315,7 @@ function renderLive(){
  $('#liveSave').replaceChildren(...(song?.track?[heartButton(song)]:[]))
  $('#vinylToggle').textContent=active?'Ⅱ':'▶'
  for(const button of panel.querySelectorAll                   ('button')){
-  button.disabled=!song&&button.id!=='sit'&&button.id!=='liveHistory'
+  button.disabled=!song&&button.id!=='sit'&&button.id!=='liveHistory'&&button.id!=='ttOpen'
   if(button.id==='liveDisc'||button.id==='vinylToggle')button.setAttribute('aria-label',active?'暫停':'播放')
  }
  vinylTime()
@@ -1689,7 +1689,6 @@ document.addEventListener('keydown',e=>{
 outputLabel()
 init().then(()=>{if(routePath()!=='/')goRoom(routePath(),false)})
 
-
 // Listening chair. Artwork stays still while the disc and jacket move.
 wall.insertAdjacentHTML('beforeend',`
 <section id="concert" hidden>
@@ -1912,13 +1911,12 @@ document.body.insertAdjacentHTML('beforeend',`<dialog id="climate">
  <form method="dialog"><button aria-label="關閉窗景">×</button></form>
  <div id="vista"></div><div class="forecast"><b>窗外</b><small></small>
  <label>房間<select id="setting"><option value="white">白色客廳</option><option value="jazz">復古爵士酒吧</option><option value="tokyo">東京深夜公寓</option><option value="wood">日式木質聆聽室</option><option value="forest">森林雨天小屋</option></select></label>
- <label>檯燈<select id="lampMode"><option value="auto">隨唱片換色</option><option value="warm">暖光</option><option value="off">關閉</option></select></label>
  <label>城市<select id="city">${cities.map((c,i)=>'<option value="'+i+'">'+c[0]+'</option>').join('')}</select></label>
  <label>光線<select id="phase"><option value="auto">城市當地時間</option><option value="morning">清晨</option><option value="day">午後</option><option value="dusk">黃昏</option><option value="night">深夜</option></select></label>
  <label>天氣<select id="sky"><option value="auto">即時天氣</option><option value="sun">晴朗</option><option value="cloud">陰天</option><option value="rain">下雨</option></select></label>
  <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather by Open-Meteo ↗</a></div></dialog>`)
 const climate=$('#climate')                     ,city=$('#city')                     ,phase=$('#phase')                     ,sky=$('#sky')
-const setting=$('#setting')                     ,lampMode=$('#lampMode')
+const setting=$('#setting')
 let forecast                                                      ,forecastID=0
 function skyline(index       ,dark        ){
  const towers=[
@@ -1946,7 +1944,7 @@ function illuminate(){
  $('.forecast small').textContent=c[0]+' '+time+' · '+status
  $('.weather div').innerHTML=c[0]+'<small>'+status+'</small>'
  $('.weather svg').innerHTML=condition==='rain'?'<path d="M8 20a6 6 0 0 1 0-12 9 9 0 0 1 17 1 6 6 0 0 1 1 11ZM10 23l-3 6m11-6-3 6m11-6-3 6"/>':condition==='sun'?'<circle cx="18" cy="16" r="8"/><path d="M18 0v5m0 22v5M2 16h5m22 0h5M6 4l4 4m16 16 4 4M6 28l4-4M26 8l4-4"/>':'<path d="M9 26a7 7 0 0 1 0-14 9 9 0 0 1 17 1 7 7 0 0 1 0 13Z"/>'
- shell.dataset.part=part;shell.dataset.sky=condition;shell.dataset.room=setting.value;shell.dataset.lamp=lampMode.value
+ shell.dataset.part=part;shell.dataset.sky=condition;shell.dataset.room=setting.value
  for(const el of [$('#windowView'),$('#vista')]){
   el.className='panorama '+part+' '+condition
   el.innerHTML=(setting.value==='forest'?forestView():skyline(+city.value,part==='night'))+'<i class="cloudBank"></i><i class="drops"></i>'
@@ -1962,7 +1960,7 @@ async function weatherNow(){
   if(id===forecastID&&Number.isFinite(current?.temperature_2m)&&Number.isFinite(current.weather_code)){forecast=current;illuminate()}
  }catch{/* Manual preview stays available offline. */}
 }
-for(const field of [city,phase,sky,setting,lampMode]){
+for(const field of [city,phase,sky,setting]){
  try{field.value=localStorage.getItem('rw.scene.'+field.id)||field.value;if(field.selectedIndex<0)field.selectedIndex=0}catch{}
  field.onchange=()=>{
   try{localStorage.setItem('rw.scene.'+field.id,field.value)}catch{}
@@ -2080,9 +2078,8 @@ function forestView(){
  }).join('')
  return '<svg viewBox="0 0 185 610" preserveAspectRatio="none"><path fill="#849886" opacity=".55" d="M0 220L94 137L185 226V460H0Z"/><g fill="#546e65" opacity=".5">'+trees(0)+'</g><g fill="#334f49">'+trees(1)+'</g><g fill="#193730">'+trees(2)+'</g></svg>'
 }
-$('#daylight').insertAdjacentHTML('beforebegin','<div id="trim" aria-hidden="true"></div><div id="aura" aria-hidden="true"></div>')
+$('#daylight').insertAdjacentHTML('beforebegin','<div id="trim" aria-hidden="true"></div>')
 $('#furniture').insertAdjacentHTML('beforeend',`
-<button id="readingLamp" aria-label="切換檯燈" data-tip="檯燈 · 切換光色"><i></i><b></b></button>
 <button id="monitorBox" aria-label="喇叭音量" data-tip="喇叭 · 音量"><i></i><b></b></button>
 <button id="journal" aria-label="近期播放" data-tip="聆聽筆記 · 近期播放 (H)"><i><b>LISTENING<br>NOTES</b></i><span>近期播放</span></button>
 <button id="terminal" aria-label="復古電腦搜尋" data-tip="電腦 · 搜尋歌曲 (/)"><i>SEARCH<span>_</span></i><b></b></button>
@@ -2090,11 +2087,6 @@ $('#furniture').insertAdjacentHTML('beforeend',`
 $('#turntableHit').insertAdjacentHTML('beforeend','<i></i>')
 $('#terminal').onclick=()=>showRequests(true,!!queryInput.value.trim())
 $('#monitorBox').onclick=()=>showPanel('gain')
-$('#readingLamp').onclick=()=>{
- lampMode.selectedIndex=(lampMode.selectedIndex+1)%lampMode.options.length
- lampMode.dispatchEvent(new Event('change'))
- message('檯燈 · '+lampMode.selectedOptions[0].text)
-}
 $('#journal').onclick=()=>journal()
 $('#liveRecord').insertAdjacentHTML('beforeend','<button id="liveHistory">翻開近期播放</button>')
 $('#liveHistory').onclick=()=>journal()
@@ -2148,16 +2140,14 @@ async function dropOnDeck(song     ){
   clearBlind();select(index);view(true);sync()
  }catch(e){fail(e)}finally{busy=false}
 }
-function glow(){
+function updateSpeaker(){
  const song=api.active()?currentSong||records.find(s=>uri&&uri===s.uri):demos[demoIndex]
  const color=song?.color||(song?.uri?spineColor(song.uri):'#ffcb80')
  shell.style.setProperty('--recordHue',color)
  shell.classList.toggle('powered',playing)
- $('#readingLamp').dataset.tip='檯燈 · '+lampMode.selectedOptions[0].text
 }
-window.addEventListener('roomstate',glow)
-lampMode.addEventListener('change',glow)
-glow()
+window.addEventListener('roomstate',updateSpeaker)
+updateSpeaker()
 
 // Drag vertically for fine adjustment. Send only the final volume to Connect.
 const dial=$('#dial')
@@ -2193,3 +2183,200 @@ dial.title='上下拖曳調整音量，點一下開啟滑桿'
 
 $('.arm').onclick=()=>control('toggle')
 $('.needle').onclick=()=>transport('toggle')
+
+// Perspective deck. The room and this close-up share a single playback clock.
+;(()=>{
+ const modal=document.createElement('dialog')
+ modal.id='turntable'
+ modal.setAttribute('aria-label','3D 唱盤')
+ modal.innerHTML=`
+ <div class="ttBar"><button id="ttExit" autofocus>←　返回客廳</button><span>RECORD WALL　 /　TURNTABLE</span><button id="ttSource" title="音訊輸出"></button></div>
+ <div id="ttStage"><div id="ttLens"><div id="ttBody">
+  <div class="ttShadow"></div><div class="ttBase"></div><div class="ttFront"></div><div class="ttSide"></div>
+  <div class="ttTop"></div>
+  <div class="ttLogo">Record Wall<small>DIRECT DRIVE　/　RW–01</small></div>
+  <div class="ttRim"></div>
+  <button id="ttDisc" aria-label="黑膠 · 播放或暫停"><i class="ttBands"></i><i class="ttLabel"><b>RW</b><span>SIDE　A</span></i><i class="ttPin"></i></button>
+  <div class="ttRest"></div><div class="ttBearing"></div>
+  <button id="ttArm" aria-label="唱臂，點擊播放或暫停，拖曳調整進度"><i class="ttTube"></i><i class="ttWeight"></i><i class="ttPivot"></i><i class="ttHead"></i></button>
+  <div class="ttSpeed">33⅓ <small>RPM</small></div>
+  <button id="ttStart" aria-label="啟動或停止"><i></i>START / STOP</button>
+  <div class="ttScreen"><i></i><span></span></div>
+  <button id="ttView" aria-label="切換俯視角度" title="切換視角">VIEW</button>
+ </div></div></div>
+ <div id="ttHint" role="status"></div>
+ <div class="ttFooter">
+  <div class="ttSong"><img alt=""><div><strong></strong><span></span><a target="_blank" rel="noopener">Open in Spotify ↗</a></div></div>
+  <div class="ttKeys"><button id="ttPrev" aria-label="上一首">◀◀</button><button id="ttPlay" aria-label="播放或暫停">▶</button><button id="ttNext" aria-label="下一首">▶▶</button></div>
+  <div class="ttSeek"><span></span><input aria-label="唱盤歌曲進度" type="range" min="0" max="1000" id="ttSeek"><span></span></div>
+ </div>`
+ document.body.append(modal)
+ $('#sit').insertAdjacentHTML('beforebegin','<button id="ttOpen">◎　3D 唱盤</button>')
+ const body=$('#ttBody'),stage=$('#ttStage'),arm=$('#ttArm'),hint=$('#ttHint')
+ const slider=$('#ttSeek')                    ,art=$('.ttSong img')                    ,link=$('.ttSong a')
+ const reduce=matchMedia('(prefers-reduced-motion:reduce)')
+ const tip='點黑膠播放或暫停　·　拖動唱頭調整進度　·　VIEW 切換視角'
+ let key='',timer=0,exchange=0,preview            =null,dragID=-1,startX=0,startY=0,hold=false,waiting=false
+ let moving=false,trackAtDrag='',noticeUntil=0
+ const angle=(fraction       )=>40+fraction*18
+ function size(){
+  const scale=Math.min(stage.clientWidth/1050,stage.clientHeight/630,1.35)
+  $('#ttLens').style.transform='translate(-50%,-50%) scale('+scale+')'
+ }
+ new ResizeObserver(size).observe(stage)
+ function tell(text       ){
+  hint.textContent=text;noticeUntil=performance.now()+4700
+ }
+ new MutationObserver(()=>{if(modal.open&&!$('#status').hidden)tell($('#status').textContent||'')}).observe($('#status'),{childList:true})
+ function clock(){
+  if(!modal.open)return
+  const ms=preview===null?elapsed():preview*duration
+  const fraction=duration?Math.min(1,ms/duration):0
+  if(!hold)slider.value=String(Math.round(1000*fraction))
+  slider.disabled=!duration||waiting
+  const current=fmt(ms)
+  $('.ttSeek span').textContent=current
+  $('.ttSeek span:last-child').textContent=fmt(duration)
+  $('.ttScreen span').textContent=preview!==null?'CUE '+current:current
+  slider.setAttribute('aria-valuetext',current+' / '+fmt(duration))
+  const lowered=(playing||preview!==null)&&!exchange&&ms<duration
+  arm.style.setProperty('--swing',(lowered?angle(fraction):5)+'deg')
+  arm.classList.toggle('down',lowered&&preview===null)
+  if(performance.now()>noticeUntil)hint.textContent=preview!==null?'放開跳轉至 '+current:tip
+ }
+ function resetCue(){
+  dragID=-1;hold=false;preview=null;moving=false
+  arm.classList.remove('cueing')
+ }
+ function refresh(){
+  if(!modal.open)return
+  const song=(api.active()?currentSong||records.find(r=>uri&&r.uri===uri):demos[demoIndex])||records[focusIndex]
+  if(!song)return
+  const id=song.uri||song.title
+  const hue=song.color||spineColor(id)
+  if(key!==id){
+   resetCue()
+   clearTimeout(exchange);exchange=0
+   body.classList.remove('changing')
+   if(key&&!reduce.matches){
+    body.classList.add('changing')
+    exchange=window.setTimeout(()=>{
+     body.style.setProperty('--ttInk',hue)
+     body.classList.remove('changing')
+     exchange=window.setTimeout(()=>{exchange=0;clock()},360)
+    },370)
+   }else body.style.setProperty('--ttInk',hue)
+   key=id
+   $('.ttSong strong').textContent=song.track||song.title
+   $('.ttSong span').textContent=song.artist
+   art.hidden=!song.image
+   if(song.image)art.src=song.image
+   link.hidden=!song.url
+   if(song.url)link.href=song.url
+  }
+  $('#ttSource').textContent=(api.active()?deviceName||$('#output span').textContent:'無聲 Demo')+'　↗'
+  $('#ttPlay').textContent=playing?'Ⅱ':'▶'
+  $('#ttPlay').setAttribute('aria-label',playing?'暫停':'播放')
+  body.classList.toggle('running',playing)
+  clock()
+ }
+ function enter(){
+  if(modal.open)return
+  requests.close();dismiss();clearBlind()
+  const hit=$('#turntableHit').getBoundingClientRect()
+  const origin=hit.width?hit.left+hit.width/2:innerWidth/2
+  modal.style.setProperty('--ox',origin+'px')
+  modal.style.setProperty('--oy',(hit.width?hit.top+hit.height/2:innerHeight/2)+'px')
+  modal.showModal();size();refresh()
+  if(!reduce.matches&&hit.width){
+   const zoom=Math.min(3,innerWidth/hit.width*.5)
+   const dx=zoom*(innerWidth/2-origin),dy=zoom*(innerHeight/2-hit.top-hit.height/2)
+   // Pan the room photograph, leaving album art unaltered.
+   $('.photo').animate([{transform:'none'},{transform:'translate('+(dx/Math.max(innerWidth/1600,innerHeight/893))+'px,'+(dy/Math.max(innerWidth/1600,innerHeight/893))+'px) scale('+zoom+')'}],{duration:560,easing:'cubic-bezier(.4,0,.2,1)'})
+  }
+  timer=window.setInterval(clock,250)
+  if(api.active())poll()
+ }
+ modal.onclose=()=>{
+  clearInterval(timer);clearTimeout(exchange);exchange=0;key='';noticeUntil=0
+  resetCue();body.classList.remove('changing','running');wakeRoom()
+ }
+ $('#turntableHit').onclick=$('#ttOpen').onclick=enter
+ $('#ttExit').onclick=()=>modal.close()
+ $('#ttSource').onclick=()=>{modal.close();if(!concert.hidden)desktopMode(false);showPanel('output')}
+ $('#ttView').onclick=()=>{if(!hold)body.classList.toggle('overhead')}
+ window.addEventListener('roomstate',refresh)
+ async function command(action       ){
+  if(waiting||busy||changing||hold)return
+  waiting=true
+  try{
+   if(!api.active()&&action==='toggle'&&demoIndex>=0&&!playing&&elapsed()>=duration)stamp(0,duration)
+   if(!api.active()&&demoIndex<0&&action==='toggle'&&!library){
+    demoIndex=focusIndex;playing=true;stamp(0,210000);sync()
+   }else await transport(action)
+  }finally{waiting=false;refresh()}
+ }
+ $('#ttDisc').onclick=$('#ttPlay').onclick=$('#ttStart').onclick=()=>command('toggle')
+ $('#ttNext').onclick=()=>command('next')
+ $('#ttPrev').onclick=()=>command('previous')
+ document.addEventListener('keydown',e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.repeat||e.isComposing)return
+  if(modal.open){
+   if(e.code==='Space'){e.preventDefault();command('toggle')}
+   if(e.target!==slider&&['ArrowLeft','ArrowRight'].includes(e.key)){
+    e.preventDefault();command(e.key==='ArrowRight'?'next':'previous')
+   }
+  }else if(e.key.toLowerCase()==='t'&&!document.querySelector('dialog[open]')&&!(e.target           )?.closest('input,textarea,select,[contenteditable]'))enter()
+ })
+ function cue(f       ){
+  if(!hold)trackAtDrag=key
+  hold=true;preview=Math.max(0,Math.min(1,f));clock()
+ }
+ async function commit(){
+  const fraction=preview
+  resetCue()
+  if(!duration||waiting||fraction===null||trackAtDrag!==key)return clock()
+  waiting=true;seeking=true
+  const ms=Math.min(duration-1,Math.round(duration*fraction))
+  try{if(api.active())await sendCommand('seek',[],ms);else stamp(ms,duration)}
+  catch(e){fail(e)}finally{waiting=false;seeking=false;clock();tick()}
+ }
+ slider.oninput=()=>cue(+slider.value/1000)
+ slider.onchange=commit
+ slider.onpointercancel=()=>{resetCue();clock()}
+ // Project the stylus arc into screen coordinates, including perspective.
+ // Sampling keeps the pointer accurate in both camera positions.
+ const points              =[]
+ for(let i=0;i<=36;i++){
+  const a=angle(i/36)*Math.PI/180
+  const dot=document.createElement('i')
+  dot.style.cssText='position:absolute;pointer-events:none;transform:translateZ(51px);left:'+(745-404*Math.sin(a))+'px;top:'+(119+404*Math.cos(a))+'px'
+  body.append(dot);points.push(dot)
+ }
+ let arc          =[]
+ arm.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0||waiting||exchange)return
+  dragID=e.pointerId;startX=e.clientX;startY=e.clientY
+  arc=points.map(dot=>dot.getBoundingClientRect())
+  arm.setPointerCapture(dragID)
+ }
+ arm.onpointermove=e=>{
+  if(e.pointerId!==dragID||!duration||(!moving&&Math.hypot(e.clientX-startX,e.clientY-startY)<4))return
+  moving=true;arm.classList.add('cueing')
+  let best=Infinity,f=0
+  for(let i=1;i<arc.length;i++){
+   const a=arc[i-1],b=arc[i],dx=b.x-a.x,dy=b.y-a.y
+   const t=Math.max(0,Math.min(1,((e.clientX-a.x)*dx+(e.clientY-a.y)*dy)/(dx*dx+dy*dy||1)))
+   const d=Math.hypot(e.clientX-a.x-t*dx,e.clientY-a.y-t*dy)
+   if(d<best){best=d;f=(i-1+t)/36}
+  }
+  cue(f)
+ }
+ arm.onpointerup=e=>{
+  if(e.pointerId!==dragID)return
+  if(moving)commit()
+  else{resetCue();command('toggle')}
+ }
+ arm.onpointercancel=arm.onlostpointercapture=e=>{if(e.pointerId===dragID){resetCue();clock()}}
+ arm.onclick=e=>{if(!e.detail)command('toggle')}
+})()
